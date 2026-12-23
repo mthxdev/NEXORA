@@ -136,6 +136,22 @@ final class BackupManager {
     /// Nombre maximum de sauvegardes horodatées à conserver (rotation).
     private static let maxExternalBackups = 10
 
+    private static var bookmarkCreationOptions: URL.BookmarkCreationOptions {
+        #if os(macOS)
+        return [.minimalBookmark, .withSecurityScope]
+        #else
+        return [.minimalBookmark]
+        #endif
+    }
+
+    private static var bookmarkResolutionOptions: URL.BookmarkResolutionOptions {
+        #if os(macOS)
+        return .withSecurityScope
+        #else
+        return []
+        #endif
+    }
+
     private enum ManifestReadResult {
         case absent
         case valid(ManagedBackupManifest)
@@ -192,7 +208,7 @@ final class BackupManager {
             // security scope afin d'être utilisable après un redémarrage.
             selectedURL = try URL(
                 resolvingBookmarkData: bookmarkData,
-                options: .withSecurityScope,
+                options: Self.bookmarkResolutionOptions,
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             )
@@ -208,7 +224,7 @@ final class BackupManager {
             if isStale {
                 do {
                     let refreshedBookmark = try selectedURL.bookmarkData(
-                        options: [.minimalBookmark, .withSecurityScope],
+                        options: Self.bookmarkCreationOptions,
                         includingResourceValuesForKeys: nil,
                         relativeTo: nil
                     )
@@ -287,7 +303,7 @@ final class BackupManager {
         let bookmark: Data
         do {
             bookmark = try url.bookmarkData(
-                options: [.minimalBookmark, .withSecurityScope],
+                options: Self.bookmarkCreationOptions,
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
             )
@@ -300,7 +316,7 @@ final class BackupManager {
         do {
             _ = try URL(
                 resolvingBookmarkData: bookmark,
-                options: .withSecurityScope,
+                options: Self.bookmarkResolutionOptions,
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             )
@@ -784,7 +800,7 @@ final class BackupManager {
     /// elles sont donc rejetées explicitement jusqu'au format v6.
     @MainActor
     private func validateExportCoverage(context: ModelContext, backup: NexoraBackup) throws {
-        func ids<T>(_ values: [T?], label: String) throws -> Set<UUID> {
+        func ids(_ values: [UUID?], label: String) throws -> Set<UUID> {
             var result = Set<UUID>()
             for (index, value) in values.enumerated() {
                 guard let value else {
@@ -906,12 +922,12 @@ final class BackupManager {
             label: "workouts.exercises.sets"
         )
 
-        compare(try ids(programs.map { Optional($0.id) }, label: "Program"), serializedProgramIDs, label: "Program")
-        compare(try ids(templateWorkouts.map { Optional($0.id) }, label: "WorkoutTemplate"), serializedTemplateWorkoutIDs, label: "WorkoutTemplate")
-        compare(try ids(templateExercises.map { Optional($0.id) }, label: "ExerciseTemplate"), serializedTemplateExerciseIDs, label: "ExerciseTemplate")
-        compare(try ids(completedWorkouts.map { Optional($0.id) }, label: "CompletedWorkout"), serializedCompletedWorkoutIDs, label: "CompletedWorkout")
-        compare(try ids(completedExercises.map { Optional($0.id) }, label: "CompletedExercise"), serializedCompletedExerciseIDs, label: "CompletedExercise")
-        compare(try ids(completedSets.map { Optional($0.id) }, label: "CompletedSet"), serializedCompletedSetIDs, label: "CompletedSet")
+        try compare(try ids(programs.map { Optional($0.id) }, label: "Program"), serializedProgramIDs, label: "Program")
+        try compare(try ids(templateWorkouts.map { Optional($0.id) }, label: "WorkoutTemplate"), serializedTemplateWorkoutIDs, label: "WorkoutTemplate")
+        try compare(try ids(templateExercises.map { Optional($0.id) }, label: "ExerciseTemplate"), serializedTemplateExerciseIDs, label: "ExerciseTemplate")
+        try compare(try ids(completedWorkouts.map { Optional($0.id) }, label: "CompletedWorkout"), serializedCompletedWorkoutIDs, label: "CompletedWorkout")
+        try compare(try ids(completedExercises.map { Optional($0.id) }, label: "CompletedExercise"), serializedCompletedExerciseIDs, label: "CompletedExercise")
+        try compare(try ids(completedSets.map { Optional($0.id) }, label: "CompletedSet"), serializedCompletedSetIDs, label: "CompletedSet")
 
         let movies = try context.fetch(FetchDescriptor<MovieEntry>())
         let series = try context.fetch(FetchDescriptor<SeriesEntry>())
@@ -921,13 +937,13 @@ final class BackupManager {
         let learnings = try context.fetch(FetchDescriptor<LearningEntry>())
         let favorites = try context.fetch(FetchDescriptor<FavoriteRecipe>())
 
-        compare(try ids(movies.map { Optional($0.id) }, label: "MovieEntry"), try ids(backup.movies.map(\.id), label: "movies"), label: "MovieEntry")
-        compare(try ids(series.map { Optional($0.id) }, label: "SeriesEntry"), try ids(backup.series.map(\.id), label: "series"), label: "SeriesEntry")
-        compare(try ids(animes.map { Optional($0.id) }, label: "AnimeEntry"), try ids(backup.animes.map(\.id), label: "animes"), label: "AnimeEntry")
-        compare(try ids(games.map { Optional($0.id) }, label: "GameEntry"), try ids(backup.games.map(\.id), label: "games"), label: "GameEntry")
-        compare(try ids(projects.map { Optional($0.id) }, label: "ProjectEntry"), try ids(backup.projects.map(\.id), label: "projects"), label: "ProjectEntry")
-        compare(try ids(learnings.map { Optional($0.id) }, label: "LearningEntry"), try ids(backup.learnings.map(\.id), label: "learnings"), label: "LearningEntry")
-        compare(try ids(favorites.map { Optional($0.id) }, label: "FavoriteRecipe"), try ids(backup.favorites.map(\.id), label: "favorites"), label: "FavoriteRecipe")
+        try compare(try ids(movies.map { Optional($0.id) }, label: "MovieEntry"), try ids(backup.movies.map(\.id), label: "movies"), label: "MovieEntry")
+        try compare(try ids(series.map { Optional($0.id) }, label: "SeriesEntry"), try ids(backup.series.map(\.id), label: "series"), label: "SeriesEntry")
+        try compare(try ids(animes.map { Optional($0.id) }, label: "AnimeEntry"), try ids(backup.animes.map(\.id), label: "animes"), label: "AnimeEntry")
+        try compare(try ids(games.map { Optional($0.id) }, label: "GameEntry"), try ids(backup.games.map(\.id), label: "games"), label: "GameEntry")
+        try compare(try ids(projects.map { Optional($0.id) }, label: "ProjectEntry"), try ids(backup.projects.map(\.id), label: "projects"), label: "ProjectEntry")
+        try compare(try ids(learnings.map { Optional($0.id) }, label: "LearningEntry"), try ids(backup.learnings.map(\.id), label: "learnings"), label: "LearningEntry")
+        try compare(try ids(favorites.map { Optional($0.id) }, label: "FavoriteRecipe"), try ids(backup.favorites.map(\.id), label: "favorites"), label: "FavoriteRecipe")
     }
 
     /// Encode et écrit la sauvegarde dans Documents. Retourne l'URL du fichier.

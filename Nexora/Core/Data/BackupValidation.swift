@@ -60,7 +60,7 @@ extension BackupManager {
     }
 
     private nonisolated static func syntheticDerivationHashes(in original: NexoraBackup, migrated: NexoraBackup) -> [String: String] {
-        guard original.version < NexoraBackup.currentVersion else { return [] }
+        guard original.version < NexoraBackup.currentVersion else { return [:] }
         let namespace = original.exportDate.timeIntervalSinceReferenceDate.description
         var hashes: [String: String] = [:]
         // Hash stable de la même entrée que la dérivation UUID v5-like :

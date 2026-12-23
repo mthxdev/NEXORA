@@ -280,6 +280,7 @@ struct InitialDataLoader {
         print("Workouts auto-loaded manually successfully.")
     }
 
+    @MainActor
     private static func createPrograms(context: ModelContext) throws {
         let upperS1 = Program(name: "Upper S1")
         let workout1 = WorkoutTemplate(name: "Upper S1", displayOrder: 0)
