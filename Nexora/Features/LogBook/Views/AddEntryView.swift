@@ -256,7 +256,12 @@ struct AddEntryView: View {
                 isFavorite: isFavorite,
                 releaseYear: releaseYear
             )
-            modelContext.insert(entry)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(entry, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
             
         case .series:
             let entry = SeriesEntry(
@@ -272,7 +277,12 @@ struct AddEntryView: View {
                 isFavorite: isFavorite,
                 firstAirYear: releaseYear
             )
-            modelContext.insert(entry)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(entry, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
             
         case .anime:
             let entry = AnimeEntry(
@@ -289,7 +299,12 @@ struct AddEntryView: View {
                  firstAirYear: releaseYear,
                  isMovie: isAnimeMovie
             )
-            modelContext.insert(entry)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(entry, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
             
         case .game:
             let entry = GameEntry(
@@ -304,7 +319,12 @@ struct AddEntryView: View {
                 releaseYear: releaseYear,
                 playtimeHours: playtimeHours
             )
-            modelContext.insert(entry)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(entry, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
             
         case .project:
             let entry = ProjectEntry(
@@ -317,7 +337,12 @@ struct AddEntryView: View {
                 notes: notes,
                 isFavorite: isFavorite
             )
-            modelContext.insert(entry)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(entry, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
             
         case .learning:
             let entry = LearningEntry(
@@ -330,7 +355,12 @@ struct AddEntryView: View {
                 resources: resources,
                 isFavorite: isFavorite
             )
-            modelContext.insert(entry)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(entry, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
         }
         
         dismiss()

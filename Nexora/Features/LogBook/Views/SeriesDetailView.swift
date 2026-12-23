@@ -124,7 +124,12 @@ struct SeriesDetailView: View {
         .alert("Supprimer cette série ?", isPresented: $showingDeleteAlert) {
             Button("Annuler", role: .cancel) { }
             Button("Supprimer", role: .destructive) {
-                modelContext.delete(series)
+                do {
+                    try BackupIdentityRegistry.shared.deleteTracked(series, from: modelContext)
+                } catch {
+                    BackupIdentityRegistry.shared.report(error)
+                    return
+                }
                 dismiss()
             }
         } message: {

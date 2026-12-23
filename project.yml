@@ -55,13 +55,28 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.10"
 
+  NexoraTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests/BackupIdentityRegistryTests.swift
+    dependencies:
+      - target: Nexora
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mathieu.musculog.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.10"
+
 schemes:
   Nexora:
     build:
       targets:
         Nexora: all
         NexoraIconTests: [test]
+        NexoraTests: [test]
     test:
       config: Debug
       targets:
         - NexoraIconTests
+        - NexoraTests

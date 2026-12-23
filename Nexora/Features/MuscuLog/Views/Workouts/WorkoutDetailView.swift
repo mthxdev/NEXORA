@@ -123,14 +123,23 @@ struct WorkoutDetailView: View {
     }
 
     private func deleteExercise(_ exercise: ExerciseTemplate) {
-        modelContext.delete(exercise)
+        do {
+            try BackupIdentityRegistry.shared.deleteTracked(exercise, from: modelContext)
+        } catch {
+            BackupIdentityRegistry.shared.report(error)
+            return
+        }
         renumberExercises()
     }
 
     private func deleteExercises(at offsets: IndexSet) {
         let exercisesToDelete = offsets.map { sortedExercises[$0] }
         for exercise in exercisesToDelete {
-            modelContext.delete(exercise)
+            do {
+                try BackupIdentityRegistry.shared.deleteTracked(exercise, from: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+            }
         }
         renumberExercises()
     }

@@ -199,26 +199,31 @@ struct ActiveWorkoutView: View {
                 programName: workoutTemplate.program?.name ?? "Sans programme",
                 workoutName: workoutTemplate.name
             )
-            modelContext.insert(newCompletedWorkout)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(newCompletedWorkout, into: modelContext)
 
-            let sortedTemplates = workoutTemplate.exercises.sorted(by: { $0.displayOrder < $1.displayOrder })
-            
-            for (index, exTemplate) in sortedTemplates.enumerated() {
-                let compEx = CompletedExercise(exerciseName: exTemplate.name, displayOrder: index)
-                compEx.workout = newCompletedWorkout
-                modelContext.insert(compEx)
+                let sortedTemplates = workoutTemplate.exercises.sorted(by: { $0.displayOrder < $1.displayOrder })
 
-                let previousEx = getPreviousExercise(name: exTemplate.name)
+                for (index, exTemplate) in sortedTemplates.enumerated() {
+                    let compEx = CompletedExercise(exerciseName: exTemplate.name, displayOrder: index)
+                    compEx.workout = newCompletedWorkout
+                    try BackupIdentityRegistry.shared.insertNative(compEx, into: modelContext)
 
-                for i in 1...exTemplate.targetSets {
-                    let prevSet = previousEx?.sets.first(where: { $0.setNumber == i })
-                    let weight = prevSet?.weight ?? 0
-                    let reps = prevSet?.reps ?? 0
-                    
-                    let compSet = CompletedSet(weight: weight, reps: reps, setNumber: i)
-                    compSet.exercise = compEx
-                    modelContext.insert(compSet)
+                    let previousEx = getPreviousExercise(name: exTemplate.name)
+
+                    for i in 1...exTemplate.targetSets {
+                        let prevSet = previousEx?.sets.first(where: { $0.setNumber == i })
+                        let weight = prevSet?.weight ?? 0
+                        let reps = prevSet?.reps ?? 0
+
+                        let compSet = CompletedSet(weight: weight, reps: reps, setNumber: i)
+                        compSet.exercise = compEx
+                        try BackupIdentityRegistry.shared.insertNative(compSet, into: modelContext)
+                    }
                 }
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
             }
 
             completedWorkout = newCompletedWorkout
@@ -231,7 +236,12 @@ struct ActiveWorkoutView: View {
             let nextSetNumber = (exercise.sets.map(\.setNumber).max() ?? 0) + 1
             let newSet = CompletedSet(weight: 0, reps: 0, setNumber: nextSetNumber)
             newSet.exercise = exercise
-            modelContext.insert(newSet)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(newSet, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
             saveContext()
         }
     }
@@ -272,16 +282,21 @@ struct ActiveWorkoutView: View {
                 displayOrder: newDisplayOrder
             )
             newExercise.workout = workout
-            modelContext.insert(newExercise)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(newExercise, into: modelContext)
 
-            for exercise in sortedExercises where exercise.displayOrder >= newDisplayOrder && exercise.id != afterExercise.id {
-                exercise.displayOrder += 1
-            }
+                for exercise in sortedExercises where exercise.displayOrder >= newDisplayOrder && exercise.id != afterExercise.id {
+                    exercise.displayOrder += 1
+                }
 
-            for i in 1...newExerciseTargetSets {
-                let newSet = CompletedSet(weight: 0, reps: 0, setNumber: i)
-                newSet.exercise = newExercise
-                modelContext.insert(newSet)
+                for i in 1...newExerciseTargetSets {
+                    let newSet = CompletedSet(weight: 0, reps: 0, setNumber: i)
+                    newSet.exercise = newExercise
+                    try BackupIdentityRegistry.shared.insertNative(newSet, into: modelContext)
+                }
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
             }
 
             saveContext()
@@ -294,9 +309,10 @@ struct ActiveWorkoutView: View {
             DebugLog.shared.append("MUTATE saveContext")
             #endif
             do {
+                try BackupIdentityRegistry.shared.ensureOperational()
                 try modelContext.save()
             } catch {
-                print("Impossible de sauvegarder la séance : \(error.localizedDescription)")
+                BackupIdentityRegistry.shared.report(error)
             }
         }
     }
@@ -314,7 +330,12 @@ struct ActiveWorkoutView: View {
                     .filter { $0.id != setID }
                     .sorted(by: { $0.setNumber < $1.setNumber })
                 
-                modelContext.delete(set)
+                do {
+                    try BackupIdentityRegistry.shared.deleteTracked(set, from: modelContext)
+                } catch {
+                    BackupIdentityRegistry.shared.report(error)
+                    return
+                }
                 
                 // Renuméroter à partir de la liste capturée
                 for (index, s) in setsToRenumber.enumerated() {
@@ -331,7 +352,12 @@ struct ActiveWorkoutView: View {
             guard let workout = completedWorkout else { return }
             
             // Supprimer l'exercice (les séries en cascade via @Relationship)
-            modelContext.delete(exercise)
+            do {
+                try BackupIdentityRegistry.shared.deleteTracked(exercise, from: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
             
             // Réorganiser l'ordre des exercices restants
             let sortedExercises = workout.exercises.sorted(by: { $0.displayOrder < $1.displayOrder })
@@ -359,7 +385,12 @@ struct ActiveWorkoutView: View {
     private func cancelWorkout() {
         MainActor.assumeIsolated {
             if let completedWorkout {
-                modelContext.delete(completedWorkout)
+                do {
+                    try BackupIdentityRegistry.shared.deleteTracked(completedWorkout, from: modelContext)
+                } catch {
+                    BackupIdentityRegistry.shared.report(error)
+                    return
+                }
                 saveContext()
             }
             dismiss()

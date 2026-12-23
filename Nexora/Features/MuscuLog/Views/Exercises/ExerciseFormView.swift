@@ -111,6 +111,12 @@ struct ExerciseFormView: View {
     }
 
     private func save() {
+        do {
+            try BackupIdentityRegistry.shared.ensureOperational()
+        } catch {
+            BackupIdentityRegistry.shared.report(error)
+            return
+        }
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
 
         if let editingExercise {
@@ -125,7 +131,12 @@ struct ExerciseFormView: View {
                 displayOrder: insertAfter.displayOrder + 1
             )
             newExercise.workout = workout
-            modelContext.insert(newExercise)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(newExercise, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
 
             reorderExercises(for: newExercise, after: insertAfter.displayOrder)
         } else {
@@ -136,10 +147,19 @@ struct ExerciseFormView: View {
                 displayOrder: workout.exercises.count
             )
             newExercise.workout = workout
-            modelContext.insert(newExercise)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(newExercise, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
         }
 
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            BackupIdentityRegistry.shared.report(error)
+        }
         dismiss()
     }
 

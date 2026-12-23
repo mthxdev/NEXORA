@@ -86,13 +86,21 @@ struct ProgramDetailView: View {
         let newName = "Séance \(program.workouts.count + 1)"
         let newWorkout = WorkoutTemplate(name: newName, displayOrder: program.workouts.count)
         newWorkout.program = program
-        modelContext.insert(newWorkout)
+        do {
+            try BackupIdentityRegistry.shared.insertNative(newWorkout, into: modelContext)
+        } catch {
+            BackupIdentityRegistry.shared.report(error)
+        }
     }
 
     private func deleteWorkouts(at offsets: IndexSet) {
         let workoutsToDelete = offsets.map { sortedWorkouts[$0] }
         for workout in workoutsToDelete {
-            modelContext.delete(workout)
+            do {
+                try BackupIdentityRegistry.shared.deleteTracked(workout, from: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+            }
         }
     }
 }

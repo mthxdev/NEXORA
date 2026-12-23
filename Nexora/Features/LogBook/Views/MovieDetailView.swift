@@ -93,7 +93,12 @@ struct MovieDetailView: View {
         .alert("Supprimer ce film ?", isPresented: $showingDeleteAlert) {
             Button("Annuler", role: .cancel) { }
             Button("Supprimer", role: .destructive) {
-                modelContext.delete(movie)
+                do {
+                    try BackupIdentityRegistry.shared.deleteTracked(movie, from: modelContext)
+                } catch {
+                    BackupIdentityRegistry.shared.report(error)
+                    return
+                }
                 dismiss()
             }
         } message: {

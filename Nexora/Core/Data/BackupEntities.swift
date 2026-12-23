@@ -3,21 +3,21 @@ import Foundation
 // MARK: - MuscuLog
 
 struct BackupProgram: Codable {
-    let id: UUID
+    let id: UUID?
     let name: String
     let createdAt: Date
     let workouts: [BackupWorkoutTemplate]
 }
 
 struct BackupWorkoutTemplate: Codable {
-    let id: UUID
+    let id: UUID?
     let name: String
     let displayOrder: Int
     let exercises: [BackupExerciseTemplate]
 }
 
 struct BackupExerciseTemplate: Codable {
-    let id: UUID
+    let id: UUID?
     let name: String
     let targetSets: Int
     let targetReps: String
@@ -35,12 +35,14 @@ struct BackupWorkout: Codable {
 }
 
 struct BackupExercise: Codable {
+    let id: UUID?
     let exerciseName: String
     let displayOrder: Int
     let sets: [BackupSet]
 }
 
 struct BackupSet: Codable {
+    let id: UUID?
     let weight: Double
     let reps: Int
     let setNumber: Int
@@ -159,6 +161,8 @@ struct BackupFavorite: Codable {
 /// Réglages utilisateur pertinents (pas les données de sécurité iOS).
 struct BackupSettings: Codable {
     var appearance: String?
+    var appLogo: String?
+    var reduceTransitions: Bool?
     var notificationsEnabled: Bool?
     var reminderTimeSeconds: Double?
 }

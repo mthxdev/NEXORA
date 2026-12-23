@@ -129,7 +129,12 @@ struct AnimeDetailView: View {
         .alert("Supprimer cet animé ?", isPresented: $showingDeleteAlert) {
             Button("Annuler", role: .cancel) { }
             Button("Supprimer", role: .destructive) {
-                modelContext.delete(anime)
+                do {
+                    try BackupIdentityRegistry.shared.deleteTracked(anime, from: modelContext)
+                } catch {
+                    BackupIdentityRegistry.shared.report(error)
+                    return
+                }
                 dismiss()
             }
         } message: {

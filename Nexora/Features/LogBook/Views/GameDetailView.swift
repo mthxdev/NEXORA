@@ -108,7 +108,12 @@ struct GameDetailView: View {
         .alert("Supprimer ce jeu ?", isPresented: $showingDeleteAlert) {
             Button("Annuler", role: .cancel) { }
             Button("Supprimer", role: .destructive) {
-                modelContext.delete(game)
+                do {
+                    try BackupIdentityRegistry.shared.deleteTracked(game, from: modelContext)
+                } catch {
+                    BackupIdentityRegistry.shared.report(error)
+                    return
+                }
                 dismiss()
             }
         } message: {
