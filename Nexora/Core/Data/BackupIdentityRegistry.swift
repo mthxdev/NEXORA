@@ -339,7 +339,9 @@ final class BackupIdentityRegistry {
     /// additive registry entity. Production containers always include it.
     func deleteAllRecordsIfAvailable(in context: ModelContext) throws {
         guard registryAvailable(in: context) else { return }
-        try context.delete(model: BackupIdentityRecord.self)
+        for record in try context.fetch(FetchDescriptor<BackupIdentityRecord>()) {
+            context.delete(record)
+        }
     }
 
     func snapshot(context: ModelContext) throws -> [BackupIdentitySnapshotEntry] {
@@ -371,7 +373,9 @@ final class BackupIdentityRegistry {
         // Validation is deliberately complete before touching the current
         // registry. A malformed recovery snapshot must never leave a partial
         // registry behind.
-        try context.delete(model: BackupIdentityRecord.self)
+        for record in try context.fetch(FetchDescriptor<BackupIdentityRecord>()) {
+            context.delete(record)
+        }
         for entry in snapshot {
             guard let type = BackupIdentityModelType(rawValue: entry.modelType),
                   let origin = BackupIdentityOrigin(rawValue: entry.originRaw),
@@ -557,16 +561,17 @@ final class BackupIdentityRegistry {
     // MARK: Internal helpers
 
     private func ensureRegistryAvailable(in context: ModelContext) throws {
-        do {
-            var request = FetchDescriptor<BackupIdentityRecord>()
-            request.fetchLimit = 1
-            _ = try context.fetch(request)
-        } catch {
+        guard registryAvailable(in: context) else {
             throw BackupIdentityRegistryError.unavailable
         }
     }
 
     private func registryAvailable(in context: ModelContext) -> Bool {
+        let entityName = String(describing: BackupIdentityRecord.self)
+        guard context.container.schema.entities.contains(where: { $0.name == entityName }) else {
+            reportIdentityRegistryError("Modèle BackupIdentityRecord absent du schéma SwiftData.")
+            return false
+        }
         do {
             var request = FetchDescriptor<BackupIdentityRecord>()
             request.fetchLimit = 1

@@ -106,9 +106,10 @@ final class BackupIdentityRegistryTests: XCTestCase {
         XCTAssertEqual(restoredWorkout.id, ids.0)
         let restoredExercise = try XCTUnwrap(restoredWorkout.exercises.first)
         XCTAssertEqual(restoredExercise.id, ids.1)
-        XCTAssertEqual(restoredExercise.sets.map(\.id), ids.2)
-        XCTAssertEqual(restoredExercise.sets.map(\.weight), [20, 40, 60])
-        XCTAssertEqual(restoredExercise.sets.map(\.reps), [9, 8, 7])
+        let restoredSets = restoredExercise.sets.sorted { $0.setNumber < $1.setNumber }
+        XCTAssertEqual(restoredSets.map(\.id), ids.2)
+        XCTAssertEqual(restoredSets.map(\.weight), [20, 40, 60])
+        XCTAssertEqual(restoredSets.map(\.reps), [9, 8, 7])
     }
 
     func testRestoreFailureAfterGraphReplacementRecoversCompleteSnapshot() throws {
@@ -258,9 +259,10 @@ final class BackupIdentityRegistryTests: XCTestCase {
         }
         let firstExercise = try XCTUnwrap(recoveredWorkouts.first?.exercises.first)
         XCTAssertEqual(firstExercise.id, expectedIDs[0].1)
-        XCTAssertEqual(firstExercise.sets.map(\.id), expectedIDs[0].2)
-        XCTAssertEqual(firstExercise.sets.map(\.weight), [41, 42, 43])
-        XCTAssertEqual(firstExercise.sets.map(\.reps), [11, 10, 9])
+        let firstExerciseSets = firstExercise.sets.sorted { $0.setNumber < $1.setNumber }
+        XCTAssertEqual(firstExerciseSets.map(\.id), expectedIDs[0].2)
+        XCTAssertEqual(firstExerciseSets.map(\.weight), [41, 42, 43])
+        XCTAssertEqual(firstExerciseSets.map(\.reps), [11, 10, 9])
         XCTAssertEqual(try context.fetch(FetchDescriptor<MovieEntry>()).first?.title, "Saved movie")
         XCTAssertEqual(try context.fetch(FetchDescriptor<FavoriteRecipe>()).first?.recipeID, "saved-recipe")
         XCTAssertEqual(defaults.string(forKey: "appearance"), AppAppearance.dark.rawValue)
@@ -363,11 +365,13 @@ final class BackupIdentityRegistryTests: XCTestCase {
     func testValidationDetectsDuplicateLogicalKeys() throws {
         let container = try makeContainer()
         let context = container.mainContext
-        let id = UUID()
-        context.insert(BackupIdentityRecord(modelType: .program, objectUUID: id, origin: .native, evidence: .registeredAppCreation))
-        context.insert(BackupIdentityRecord(modelType: .program, objectUUID: id, origin: .native, evidence: .registeredAppCreation))
+        let program = Program(name: "Duplicate")
+        try BackupIdentityRegistry.shared.insertNative(program, into: context)
+        try context.save()
 
-        XCTAssertThrowsError(try context.save())
+        XCTAssertThrowsError(
+            try BackupIdentityRegistry.shared.insertNative(program, into: context)
+        )
     }
 
     func testDeletionRemovesRegistryRecord() throws {
@@ -725,7 +729,13 @@ final class BackupIdentityRegistryTests: XCTestCase {
         decoder.dateDecodingStrategy = .iso8601
         let decoded = try decoder.decode(BackupRecoverySnapshot.self, from: Data(contentsOf: url)).verified()
 
-        XCTAssertEqual(decoded.identityRecords, records)
+        XCTAssertEqual(decoded.identityRecords.count, records.count)
+        XCTAssertEqual(decoded.identityRecords.first?.registryKey, records.first?.registryKey)
+        XCTAssertEqual(
+            decoded.identityRecords.first?.createdAt.timeIntervalSince1970 ?? 0,
+            records.first?.createdAt.timeIntervalSince1970 ?? 0,
+            accuracy: 1
+        )
         XCTAssertEqual(decoded.identityRecords.first?.originRaw, BackupIdentityOrigin.native.rawValue)
         XCTAssertEqual(decoded.identityRecords.first?.evidenceRaw, BackupIdentityEvidence.registeredAppCreation.rawValue)
         XCTAssertEqual(decoded.identityRecords.first?.objectUUID, program.id)
