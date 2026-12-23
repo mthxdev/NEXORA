@@ -169,7 +169,7 @@ final class BackupIdentityRegistryTests: XCTestCase {
             expectedIDs.append((workoutID, exercises[0].0, exercises[0].1))
         }
 
-        context.insert(MovieEntry(title: "Saved movie", status: .watched, personalRating: 4))
+        context.insert(MovieEntry(title: "Saved movie", status: .completed, personalRating: 4))
         context.insert(FavoriteRecipe(recipeID: "saved-recipe"))
         try context.save()
         BackupIdentityRegistry.shared.markOperational()
