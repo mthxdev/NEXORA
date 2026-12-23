@@ -119,7 +119,12 @@ struct LearningDetailView: View {
         .alert("Supprimer cet apprentissage ?", isPresented: $showingDeleteAlert) {
             Button("Annuler", role: .cancel) { }
             Button("Supprimer", role: .destructive) {
-                modelContext.delete(learning)
+                do {
+                    try BackupIdentityRegistry.shared.deleteTracked(learning, from: modelContext)
+                } catch {
+                    BackupIdentityRegistry.shared.report(error)
+                    return
+                }
                 dismiss()
             }
         } message: {

@@ -47,12 +47,23 @@ struct ProgramFormView: View {
     }
 
     private func save() {
+        do {
+            try BackupIdentityRegistry.shared.ensureOperational()
+        } catch {
+            BackupIdentityRegistry.shared.report(error)
+            return
+        }
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
         if let program {
             program.name = trimmedName
         } else {
             let newProgram = Program(name: trimmedName)
-            modelContext.insert(newProgram)
+            do {
+                try BackupIdentityRegistry.shared.insertNative(newProgram, into: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                return
+            }
         }
         dismiss()
     }

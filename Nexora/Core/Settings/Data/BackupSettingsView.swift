@@ -41,7 +41,10 @@ struct FolderPicker: UIViewControllerRepresentable {
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            guard let url = urls.first else { return }
+            guard let url = urls.first else {
+                onCancel()
+                return
+            }
             onPick(url)
         }
 
@@ -107,7 +110,6 @@ struct BackupSettingsView: View {
     @State private var showingDeleteConfirm = false
     @State private var showingShareSheet = false
     @State private var exportURL: URL?
-    @State private var showingFolderPicker = false
 
     @State private var alertTitle = ""
     @State private var alertMessage = ""
@@ -118,22 +120,17 @@ struct BackupSettingsView: View {
 
     @State private var showingFolderPickerSheet = false
 
+    @State private var backupFolderStatus: BackupFolderStatus = .notConfigured
+    @State private var lastExternalBackupStatus: ExternalBackupStatus?
+    @State private var lastExternalBackupFailure: ExternalBackupFailure?
+    @State private var lastExternalBackupStatusPersistenceError: String?
+    @State private var isBackupInProgress = false
+
     private var lastAutoBackupText: String {
         guard let date = BackupManager.shared.lastAutoBackupDate else {
-            return "Aucune sauvegarde automatique enregistrée pour l'instant."
+            return "Aucune copie locale enregistrée pour l'instant."
         }
-        return "Dernière auto-sauvegarde : \(date.formatted(date: .abbreviated, time: .shortened))"
-    }
-
-    private var lastExternalBackupText: String {
-        guard let date = BackupManager.shared.lastExternalBackupDate else {
-            return "Aucune sauvegarde externe configurée."
-        }
-        return "Dernière sauvegarde externe : \(date.formatted(date: .abbreviated, time: .shortened))"
-    }
-
-    private var hasExternalBackupFolder: Bool {
-        MainActor.assumeIsolated { BackupManager.shared.hasExternalBackupFolder }
+        return "Dernière copie locale : \(date.formatted(date: .abbreviated, time: .shortened))"
     }
 
     private var hasPreRestoreSnapshot: Bool {
@@ -155,9 +152,19 @@ struct BackupSettingsView: View {
         .sheet(isPresented: $showingFolderPickerSheet) {
             FolderPickerSheet(
                 onPick: { url in
-                    BackupManager.shared.setExternalBackupFolder(url)
+                    Task { @MainActor in
+                        showingFolderPickerSheet = false
+                        do {
+                            try BackupManager.shared.setExternalBackupFolder(url)
+                            refreshBackupState()
+                        } catch {
+                            present(title: "Dossier non valide", message: error.localizedDescription)
+                        }
+                    }
                 },
-                onCancel: { }
+                onCancel: {
+                    showingFolderPickerSheet = false
+                }
             )
         }
         .fileImporter(
@@ -188,12 +195,8 @@ struct BackupSettingsView: View {
         } message: {
             Text(alertMessage)
         }
-        .fileImporter(
-            isPresented: $showingFileImporter,
-            allowedContentTypes: [.json],
-            allowsMultipleSelection: false
-        ) { result in
-            handleImportSelection(result)
+        .task {
+            await refreshBackupState()
         }
     }
 
@@ -201,45 +204,67 @@ struct BackupSettingsView: View {
 
     private var externalBackupSection: some View {
         Section {
-            if hasExternalBackupFolder {
-                Label("Dossier configuré : iCloud Drive / Fichiers", systemImage: "folder.badge.checkmark")
-                    .foregroundStyle(.green)
-                Label(lastExternalBackupText, systemImage: "icloud.and.arrow.up")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if backupFolderStatus.isConfigured {
+                folderConfiguredRow
+                folderAccessRow
+
+                if let error = backupFolderStatus.errorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                if backupFolderStatus.isAccessible {
+                    externalBackupStateRows
+
+                    Button {
+                        backupNow()
+                    } label: {
+                        Label(
+                            isBackupInProgress ? "Sauvegarde en cours…" : "Sauvegarder maintenant",
+                            systemImage: isBackupInProgress ? "hourglass" : "icloud.and.arrow.up"
+                        )
+                    }
+                    .disabled(isBackupInProgress)
+                } else {
+                    Button {
+                        showingFolderPickerSheet = true
+                    } label: {
+                        Label("Choisir un autre dossier", systemImage: "folder.badge.plus")
+                    }
+                }
+
+                Button {
+                    Task { @MainActor in
+                        refreshBackupState()
+                    }
+                } label: {
+                    Label("Vérifier le dossier et la synchronisation", systemImage: "arrow.clockwise.icloud")
+                }
+                .disabled(isBackupInProgress)
 
                 Button(role: .destructive) {
                     Task { @MainActor in
                         BackupManager.shared.clearExternalBackupFolder()
+                        refreshBackupState()
                     }
                 } label: {
-                    Label("Supprimer le dossier de sauvegarde", systemImage: "folder.badge.minus")
+                    Label("Retirer le dossier de sauvegarde", systemImage: "folder.badge.minus")
                 }
+                .disabled(isBackupInProgress)
 
-                Button {
-                    // Créer une sauvegarde externe maintenant
-                    Task {
-                        do {
-                            try await BackupManager.shared.performExternalBackup(context: modelContext)
-                            await MainActor.run {
-                                present(title: "Sauvegarde externe créée", message: "La sauvegarde a été écrite dans le dossier configuré.")
-                            }
-                        } catch {
-                            await MainActor.run {
-                                present(title: "Échec de la sauvegarde", message: error.localizedDescription)
-                            }
-                        }
-                    }
-                } label: {
-                    Label("Sauvegarder maintenant", systemImage: "icloud.and.arrow.up")
-                }
+                Text("Retirer le dossier ne supprime aucun fichier déjà écrit dans iCloud Drive.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             } else {
                 Text("""
-                    Aucune sauvegarde externe configurée. Les sauvegardes automatiques sont stockées \
-                    dans le sandbox de l'application et seront perdues en cas de désinstallation.
+                    Aucune sauvegarde iCloud configurée. Sans dossier iCloud Drive, \
+                    les copies restent dans le sandbox de l'application et seront \
+                    perdues en cas de désinstallation.
 
-                    Choisissez un dossier dans iCloud Drive (via l'app Fichiers) pour y enregistrer \
-                    automatiquement vos sauvegardes après chaque séance importante.
+                    Choisissez un dossier dans iCloud Drive via l'app Fichiers. \
+                    Nexora créera un sous-dossier « Nexora » pour y écrire des \
+                    sauvegardes horodatées et vérifiées.
                     """)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -249,28 +274,152 @@ struct BackupSettingsView: View {
                 } label: {
                     Label("Choisir un dossier (iCloud Drive)", systemImage: "folder.badge.plus")
                 }
-                .accessibilityHint("Sélectionnez un dossier dans iCloud Drive pour y stocker les sauvegardes externes")
+                .accessibilityHint("Sélectionnez un dossier dans iCloud Drive pour y stocker les sauvegardes")
             }
         } header: {
-            Text("Sauvegarde externe (iCloud Drive)")
+            Text("Sauvegarde iCloud Drive")
         } footer: {
             Text("""
-                Le dossier doit se trouver dans iCloud Drive (via l'app Fichiers) pour être synchronisé. \
-                Après la première sélection, les sauvegardes seront automatiques après chaque séance importante.
+                Le dossier sélectionné doit être dans iCloud Drive. Un dossier \
+                « Sur mon iPhone » est refusé : il ne protège pas contre une \
+                désinstallation. La synchronisation iCloud est vérifiée via les \
+                métadonnées système et peut rester en attente hors ligne. La \
+                rotation ne supprime que les sauvegardes horodatées créées par \
+                Nexora (10 maximum) ; les autres fichiers du dossier ne sont \
+                jamais touchés. Le fichier Latest est un pointeur de confort ; \
+                les sauvegardes horodatées restent la source principale de récupération.
                 """)
+        }
+    }
+
+    private var folderConfiguredRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label("Dossier configuré", systemImage: "folder.badge.checkmark")
+            Text(backupFolderStatus.targetDisplayName ?? backupFolderStatus.displayName ?? "iCloud Drive")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var folderAccessRow: some View {
+        Label {
+            Text(backupFolderStatus.isAccessible ? "Dossier accessible en lecture et écriture" : "Dossier inaccessible")
+        } icon: {
+            Image(systemName: backupFolderStatus.isAccessible ? "checkmark.circle.fill" : "xmark.octagon.fill")
+        }
+        .foregroundStyle(backupFolderStatus.isAccessible ? Color.green : Color.red)
+    }
+
+    @ViewBuilder
+    private var externalBackupStateRows: some View {
+        if let status = lastExternalBackupStatus {
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Sauvegarde écrite", systemImage: "doc.badge.clock")
+                Text("\(status.fileName) — \(status.objectCount) élément(s)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(status.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            verificationStateRow(status)
+
+            syncStateRow(status.syncState)
+
+            if let latest = status.latestFileName {
+                Label("Fichier \(latest) mis à jour", systemImage: "doc.on.doc")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Label("Nexora_Backup_Latest.json non mis à jour", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            ForEach(status.warnings, id: \.self) { warning in
+                Text(warning)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+        } else {
+            Text("Aucune sauvegarde vérifiée par cette version n'est encore enregistrée dans ce dossier.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        if let failure = lastExternalBackupFailure {
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Dernière tentative échouée", systemImage: "xmark.octagon")
+                    .foregroundStyle(.red)
+                Text(failure.message)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(failure.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        if let persistenceError = lastExternalBackupStatusPersistenceError {
+            Label("État local non persisté", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+            Text(persistenceError)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func syncStateRow(_ state: ICloudSyncState) -> some View {
+        switch state {
+        case .confirmed:
+            Label("Synchronisation iCloud confirmée par le système", systemImage: "checkmark.icloud.fill")
+                .foregroundStyle(.green)
+        case .pending:
+            Label("Synchronisation iCloud en attente (non confirmée)", systemImage: "icloud.and.arrow.up")
+                .foregroundStyle(.orange)
+        case .unknown:
+            Label("Synchronisation iCloud non confirmée (état indisponible)", systemImage: "icloud.slash")
+                .foregroundStyle(.secondary)
+        case .notApplicable:
+            Label("Dossier non iCloud — sauvegarde non sécurisée", systemImage: "exclamationmark.icloud")
+                .foregroundStyle(.red)
+        }
+    }
+
+    @ViewBuilder
+    private func verificationStateRow(_ status: ExternalBackupStatus) -> some View {
+        let state = status.verificationState ?? (status.verified ? .verified : .failed)
+        switch state {
+        case .verified:
+            Label("Sauvegarde relue et vérifiée", systemImage: "checkmark.seal.fill")
+                .foregroundStyle(.green)
+        case .failed:
+            Label("Sauvegarde non vérifiée", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+        case .unavailable:
+            Label("Vérification actuelle impossible", systemImage: "questionmark.diamond.fill")
+                .foregroundStyle(.orange)
+        }
+        if let error = status.verificationError {
+            Text(error)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        if let date = status.lastVerifiedDate {
+            Text("Dernière vérification réussie : \(date.formatted(date: .abbreviated, time: .shortened))")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
     }
 
     private var backupSection: some View {
         Section {
             Text("""
-                Une sauvegarde complète est écrite dans le dossier Documents de \
-                l'application à chaque lancement et à la fin d'une séance. Elle couvre \
-                MuscuLog, LogBook, les favoris de Repas et vos réglages.
-
-                Cette copie automatique est visible dans l'application Fichiers : \
-                Parcourir → Emplacements → Nexora. Elle ne survit pas à une \
-                désinstallation de l'application.
+                Nexora conserve aussi une copie locale dans le dossier Documents de \
+                l'application. Cette copie est pratique pour exporter un fichier, \
+                mais elle ne protège pas contre une désinstallation.
                 """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -282,7 +431,7 @@ struct BackupSettingsView: View {
             Button {
                 createBackupAndShare()
             } label: {
-                Label("Exporter une copie", systemImage: "square.and.arrow.up")
+                Label("Exporter une copie locale", systemImage: "square.and.arrow.up")
             }
             .accessibilityHint("Crée une copie exportable à conserver dans iCloud Drive ou Fichiers")
 
@@ -292,13 +441,13 @@ struct BackupSettingsView: View {
                 Label("Importer et restaurer", systemImage: "arrow.down.doc")
             }
         } header: {
-            Text("Sauvegarde locale (sandbox)")
+            Text("Copie locale (non sécurisée)")
         } footer: {
             Text("""
-                Pour un changement d'iPhone : utilisez « Exporter une copie », \
-                choisissez « Enregistrer dans Fichiers » puis « iCloud Drive ». \
-                Sur le nouvel iPhone, ouvrez Nexora → Réglages → Sauvegarde → \
-                « Importer et restaurer ».
+                Cette copie reste dans le sandbox de Nexora et sera supprimée avec \
+                l'application. Pour une sauvegarde durable, configurez un dossier \
+                iCloud Drive ci-dessus. Sur un nouvel iPhone, vous pourrez aussi \
+                importer un fichier JSON depuis Fichiers.
                 """)
         }
     }
@@ -313,7 +462,11 @@ struct BackupSettingsView: View {
         } header: {
             Text("Zone de danger")
         } footer: {
-            Text("Efface les données de tous les modules : MuscuLog, LogBook et Repas. Action irréversible.")
+            Text("""
+                Efface les données de tous les modules : MuscuLog, LogBook et Repas. \
+                Action irréversible. Si un dossier iCloud est configuré, une \
+                sauvegarde vérifiée est créée avant la suppression.
+                """)
         }
     }
 
@@ -379,6 +532,72 @@ struct BackupSettingsView: View {
 
     // MARK: - Actions
 
+    @MainActor
+    private func refreshBackupState() {
+        backupFolderStatus = BackupManager.shared.checkExternalBackupFolder()
+        if backupFolderStatus.isAccessible {
+            lastExternalBackupStatus = BackupManager.shared.refreshExternalBackupSyncState()
+                ?? BackupManager.shared.lastExternalBackupStatus
+        } else {
+            lastExternalBackupStatus = BackupManager.shared.lastExternalBackupStatus
+        }
+        lastExternalBackupFailure = BackupManager.shared.lastExternalBackupFailure
+        lastExternalBackupStatusPersistenceError = BackupManager.shared.lastExternalBackupStatusPersistenceError
+    }
+
+    private func backupNow() {
+        guard !isBackupInProgress else { return }
+        isBackupInProgress = true
+
+        Task { @MainActor in
+            defer { isBackupInProgress = false }
+            // Laisser SwiftUI afficher l'état « en cours » avant l'écriture.
+            await Task.yield()
+            do {
+                let report = try BackupManager.shared.performExternalBackup(context: modelContext)
+                refreshBackupState()
+                present(
+                    title: "Sauvegarde écrite et vérifiée",
+                    message: backupSuccessMessage(for: report)
+                )
+            } catch {
+                refreshBackupState()
+                present(title: "Sauvegarde impossible", message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func backupSuccessMessage(for report: ExternalBackupReport) -> String {
+        var lines = [
+            "Fichier : \(report.timestampedURL.lastPathComponent)",
+            "Contenu : \(report.objectCount) élément(s)",
+            "Intégrité : sauvegarde relue et vérifiée",
+            "iCloud : \(syncStateDescription(report.syncState))"
+        ]
+
+        if report.latestURL == nil {
+            lines.append("Le fichier Nexora_Backup_Latest.json n'a pas pu être mis à jour.")
+        }
+        if !report.warnings.isEmpty {
+            lines.append(contentsOf: report.warnings)
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    private func syncStateDescription(_ state: ICloudSyncState) -> String {
+        switch state {
+        case .confirmed:
+            return "synchronisation confirmée par le système"
+        case .pending:
+            return "en attente de synchronisation (non confirmée)"
+        case .unknown:
+            return "état non confirmé (métadonnées indisponibles)"
+        case .notApplicable:
+            return "dossier non iCloud"
+        }
+    }
+
     private func createBackupAndShare() {
         do {
             exportURL = try MainActor.assumeIsolated {
@@ -432,18 +651,35 @@ struct BackupSettingsView: View {
     }
 
     private func deleteEverything() {
-        do {
-            // Instantané écrit avant la suppression, par sécurité.
-            try MainActor.assumeIsolated {
+        Task { @MainActor in
+            let hadExternalFolder = BackupManager.shared.isExternalBackupFolderConfigured
+            do {
+                if hadExternalFolder {
+                    // Sauvegarde iCloud vérifiée avant toute suppression destructive.
+                    _ = try BackupManager.shared.writeExternalBackup(context: modelContext)
+                }
+
+                // Copie locale de secours, explicitement non sécurisée.
                 try BackupManager.shared.writeBackup(context: modelContext)
                 try BackupManager.shared.deleteAllData(context: modelContext)
+                refreshBackupState()
+
+                let message: String
+                if hadExternalFolder {
+                    message = """
+                    Toutes les données ont été effacées. Une sauvegarde vérifiée a été \
+                    écrite dans iCloud Drive et une copie locale a été conservée.
+                    """
+                } else {
+                    message = """
+                    Toutes les données ont été effacées. Une copie locale a été conservée \
+                    dans le dossier Documents ; elle ne protège pas contre une désinstallation.
+                    """
+                }
+                present(title: "Données supprimées", message: message)
+            } catch {
+                present(title: "Suppression impossible", message: error.localizedDescription)
             }
-            present(
-                title: "Données supprimées",
-                message: "Toutes les données ont été effacées. Une sauvegarde du dernier état a été conservée dans le dossier Documents."
-            )
-        } catch {
-            present(title: "Suppression impossible", message: error.localizedDescription)
         }
     }
 

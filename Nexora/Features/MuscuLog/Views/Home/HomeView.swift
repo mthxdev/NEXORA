@@ -136,7 +136,11 @@ struct MuscuLogHomeContent: View {
 
     private func deletePrograms(at offsets: IndexSet) {
         for index in offsets {
-            modelContext.delete(programs[index])
+            do {
+                try BackupIdentityRegistry.shared.deleteTracked(programs[index], from: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+            }
         }
     }
 }

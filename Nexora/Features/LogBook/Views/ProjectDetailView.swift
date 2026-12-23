@@ -134,7 +134,12 @@ struct ProjectDetailView: View {
         .alert("Supprimer ce projet ?", isPresented: $showingDeleteAlert) {
             Button("Annuler", role: .cancel) { }
             Button("Supprimer", role: .destructive) {
-                modelContext.delete(project)
+                do {
+                    try BackupIdentityRegistry.shared.deleteTracked(project, from: modelContext)
+                } catch {
+                    BackupIdentityRegistry.shared.report(error)
+                    return
+                }
                 dismiss()
             }
         } message: {

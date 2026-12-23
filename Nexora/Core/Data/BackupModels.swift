@@ -1,16 +1,18 @@
 import Foundation
 import CryptoKit
 
-// MARK: - Format de sauvegarde Nexora (version 4)
+// MARK: - Format de sauvegarde Nexora (version 5)
 
 /// Sauvegarde complète des données Nexora.
 ///
-/// Tous les champs sont décodés de façon tolérante (`decodeIfPresent`) afin
-/// qu'une sauvegarde ancienne reste lisible après l'ajout d'un champ.
+/// Les champs historiques sont décodés de façon tolérante (`decodeIfPresent`)
+/// puis la validation C2 exige le schéma courant avant toute restauration.
 struct NexoraBackup: Codable {
     /// Version du format. Incrémentée uniquement lors d'un changement
     /// incompatible ; l'ajout d'un champ optionnel ne change pas la version.
-    static let currentVersion = 4
+    // C2 ajoute les identifiants des exercices/séries et rend la validation
+    // stricte ; v1 à v4 restent lisibles par la migration dédiée.
+    static let currentVersion = 5
 
     let version: Int
     let exportDate: Date
@@ -74,7 +76,10 @@ struct NexoraBackup: Codable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decode(Int.self, forKey: .version)
-        exportDate = try container.decodeIfPresent(Date.self, forKey: .exportDate) ?? Date()
+        // La date d'export est nécessaire à la migration déterministe des
+        // anciens fichiers : une date générée à la volée produirait des UUID
+        // différents à chaque import.
+        exportDate = try container.decode(Date.self, forKey: .exportDate)
         appVersion = try container.decodeIfPresent(String.self, forKey: .appVersion) ?? "inconnue"
         appBuild = try container.decodeIfPresent(String.self, forKey: .appBuild) ?? "0"
         programs = try container.decodeIfPresent([BackupProgram].self, forKey: .programs) ?? []
@@ -91,7 +96,11 @@ struct NexoraBackup: Codable {
     }
 
     /// Calcule le SHA256 de la sauvegarde (sans le champ checksum).
-    private static func computeChecksum(for backup: NexoraBackup) -> String {
+    ///
+    /// Retourne `nil` si les données ne peuvent pas être encodées (par exemple
+    /// une valeur `Double` non finie). L'appelant doit alors refuser d'écrire
+    /// la sauvegarde plutôt que de planter ou de produire un fichier non vérifiable.
+    private static func computeChecksum(for backup: NexoraBackup) -> String? {
         // Encode the backup to JSON (without checksum) using JSONEncoder,
         // then compute SHA256 on the resulting data.
         // This avoids JSONSerialization issues with Swift structs.
@@ -100,15 +109,19 @@ struct NexoraBackup: Codable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
-        let data = try! encoder.encode(copy)
+        guard let data = try? encoder.encode(copy) else { return nil }
         let hash = SHA256.hash(data: data)
         return hash.compactMap { String(format: "%02x", $0) }.joined()
     }
 
     /// Vérifie l'intégrité de la sauvegarde.
+    ///
+    /// Un checksum absent n'est jamais considéré comme valide.
     func verifyChecksum() -> Bool {
-        guard let expectedChecksum = checksum else { return true }
-        let computed = Self.computeChecksum(for: self)
+        guard let expectedChecksum = checksum,
+              let computed = Self.computeChecksum(for: self) else {
+            return false
+        }
         return computed == expectedChecksum
     }
 

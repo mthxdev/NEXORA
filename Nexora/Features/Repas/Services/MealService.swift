@@ -30,25 +30,39 @@ final class MealService: ObservableObject {
     func toggleFavorite(recipe: Recipe) {
         guard let context = modelContext else { return }
 
-        if isFavorite(recipe: recipe) {
-            if let favorite = favorites.first(where: { $0.recipeID == recipe.id.uuidString }) {
-                context.delete(favorite)
-                favorites.removeAll { $0.id == favorite.id }
+        do {
+            if isFavorite(recipe: recipe) {
+                if let favorite = favorites.first(where: { $0.recipeID == recipe.id.uuidString }) {
+                    try BackupIdentityRegistry.shared.deleteTracked(favorite, from: context)
+                    favorites.removeAll { $0.id == favorite.id }
+                }
+            } else {
+                let favorite = FavoriteRecipe(recipeID: recipe.id.uuidString)
+                try BackupIdentityRegistry.shared.insertNative(favorite, into: context)
+                favorites.append(favorite)
             }
-        } else {
-            let favorite = FavoriteRecipe(recipeID: recipe.id.uuidString)
-            context.insert(favorite)
-            favorites.append(favorite)
+        } catch {
+            BackupIdentityRegistry.shared.report(error)
+            return
         }
 
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            BackupIdentityRegistry.shared.report(error)
+        }
     }
 
     @MainActor
     private func loadFavorites() {
         guard let context = modelContext else { return }
         let descriptor = FetchDescriptor<FavoriteRecipe>()
-        favorites = (try? context.fetch(descriptor)) ?? []
+        do {
+            favorites = try context.fetch(descriptor)
+        } catch {
+            BackupIdentityRegistry.shared.report(error)
+            favorites = []
+        }
     }
 
     func recipe(for id: String) -> Recipe? {
