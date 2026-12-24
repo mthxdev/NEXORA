@@ -241,6 +241,8 @@ final class BackupIdentityRegistryTests: XCTestCase {
             workout.id = expectedID
             context.insert(workout)
             try context.save()
+            BackupIdentityRegistry.shared.markOperational()
+            try BackupIdentityRegistry.shared.bootstrapExistingObjects(context: context)
             let backup = try BackupManager.shared.makeBackup(context: context)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
