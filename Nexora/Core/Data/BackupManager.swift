@@ -1976,7 +1976,7 @@ enum BackupRecoveryResult: Equatable {
                 try applyRecoverySnapshot(snapshot, context: context)
             } catch {
                 do {
-                    let backup = try Self.decodeBackup(from: data)
+                    let backup = try decodeBackup(from: data)
                     let preRestoreURL = fallbackURL
                         .deletingLastPathComponent()
                         .appendingPathComponent(Self.preRestoreSnapshotFileName)
