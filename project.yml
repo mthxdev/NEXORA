@@ -60,6 +60,7 @@ targets:
     platform: iOS
     sources:
       - Tests/BackupIdentityRegistryTests.swift
+      - Tests/ChillSessionTimelineTests.swift
     dependencies:
       - target: Nexora
     settings:

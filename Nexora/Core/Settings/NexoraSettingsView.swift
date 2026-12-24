@@ -259,9 +259,8 @@ struct AboutView: View {
                         .padding(.horizontal, NexoraSpacing.xl)
                     
                     VStack(alignment: .leading, spacing: NexoraSpacing.md) {
-                        ModuleInfoRow(icon: "dumbbell.fill", color: .blue, title: "MuscuLog", description: "Suivi musculation complet avec programmes, séances et progression")
-                        ModuleInfoRow(icon: "book.fill", color: .purple, title: "LogBook", description: "Films, séries, animés, jeux, projets, apprentissages (à venir)")
-                        ModuleInfoRow(icon: "carrot.fill", color: .orange, title: "Repas", description: "Recettes culinaires avec planification, nutrition estimée et favoris")
+                        ModuleInfoRow(icon: "dumbbell.fill", color: .blue, title: "MuscuLog", description: "Suivi des programmes, séances et performances")
+                        ModuleInfoRow(icon: "wind", color: .teal, title: "Chill", description: "Respiration guidée et récupération")
                     }
                     .padding(.horizontal, NexoraSpacing.xl)
                     

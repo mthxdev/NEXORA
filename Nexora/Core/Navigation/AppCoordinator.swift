@@ -1,10 +1,9 @@
 import SwiftUI
 
-enum AppTab: Hashable {
+enum AppTab: Hashable, CaseIterable {
     case home
     case muscuLog
-    case logBook
-    case repas
+    case chill
     case settings
 }
 
@@ -24,18 +23,14 @@ struct AppCoordinator: View {
                     Label("MuscuLog", systemImage: "dumbbell.fill")
                 }
                 .tag(AppTab.muscuLog)
-            
-            LogBookTabView()
-                .tabItem {
-                    Label("LogBook", systemImage: "book.fill")
-                }
-                .tag(AppTab.logBook)
 
-            MealTabView()
-                .tabItem {
-                    Label("Repas", systemImage: "carrot.fill")
-                }
-                .tag(AppTab.repas)
+            NavigationStack {
+                ChillHomeView()
+            }
+            .tabItem {
+                Label("Chill", systemImage: "wind")
+            }
+            .tag(AppTab.chill)
 
             NexoraSettingsView()
                 .tabItem {

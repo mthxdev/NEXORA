@@ -44,7 +44,7 @@ struct NexoraHomeView: View {
                 .font(NexoraTypography.title1)
                 .multilineTextAlignment(.center)
             
-            Text("Votre espace personnel unifié pour le sport, la culture et l'organisation.")
+            Text("Votre espace personnel pour vos entraînements et votre récupération.")
                 .font(NexoraTypography.body)
                 .foregroundStyle(NexoraColors.secondaryLabel)
                 .multilineTextAlignment(.center)
@@ -110,7 +110,7 @@ struct NexoraHomeView: View {
     
     private var modulesSection: some View {
         VStack(alignment: .leading, spacing: NexoraSpacing.md) {
-            Text("Modules")
+            Text("Vos espaces")
                 .font(NexoraTypography.headline)
             
             VStack(spacing: NexoraSpacing.md) {
@@ -126,28 +126,16 @@ struct NexoraHomeView: View {
                 .accessibilityLabel("Ouvrir MuscuLog — \(muscuLogStats)")
                 .buttonStyle(.plain)
                 
-                 NavigationLink(destination: LogBookView()) {
+                NavigationLink(destination: ChillHomeView()) {
                     ModuleCard(
-                        icon: "book.fill",
-                        title: "LogBook",
-                        subtitle: "Films, séries, jeux, projets…",
-                        color: .purple,
-                        stats: "Bientôt disponible"
+                        icon: "wind",
+                        title: "Chill",
+                        subtitle: "Respiration et récupération",
+                        color: .teal,
+                        stats: "Séances guidées"
                     )
                 }
-                .accessibilityLabel("Ouvrir LogBook")
-                .buttonStyle(.plain)
-
-                NavigationLink(destination: MealTabView()) {
-                    ModuleCard(
-                        icon: "carrot.fill",
-                        title: "Repas",
-                        subtitle: "Recettes, planification & favoris",
-                        color: .orange,
-                        stats: "\(SampleRecipes.all.count) recettes"
-                    )
-                }
-                .accessibilityLabel("Ouvrir Repas — \(SampleRecipes.all.count) recettes")
+                .accessibilityLabel("Ouvrir Chill")
                 .buttonStyle(.plain)
             }
         }
