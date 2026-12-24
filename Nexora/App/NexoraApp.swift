@@ -6,6 +6,13 @@ import UserNotifications
 struct NexoraApp: App {
     @AppStorage("appearance") private var appearance: AppAppearance = .system
     @AppStorage("backupIdentityInitializationError") private var identityInitializationError = ""
+    @State private var initializationState: InitializationState = .pending
+
+    private enum InitializationState {
+        case pending
+        case ready
+        case failed(String)
+    }
 
     init() {
         UNUserNotificationCenter.current().delegate = NotificationService.shared
@@ -13,7 +20,20 @@ struct NexoraApp: App {
 
     var body: some Scene {
         WindowGroup {
-            AppCoordinator()
+            Group {
+                switch initializationState {
+                case .pending:
+                    ProgressView("Initialisation de Nexora…")
+                case .ready:
+                    AppCoordinator()
+                case .failed(let message):
+                    ContentUnavailableView(
+                        "Initialisation impossible",
+                        systemImage: "externaldrive.badge.exclamationmark",
+                        description: Text(message)
+                    )
+                }
+            }
                 .preferredColorScheme(appearance.colorScheme)
                 .alert(
                     "Registre de sauvegarde indisponible",
@@ -47,6 +67,9 @@ struct NexoraApp: App {
             case .success(let container):
                 Task { @MainActor in
                     do {
+                        // Recovery runs before bootstrap and normal data loading.
+                        // A present but invalid journal throws and blocks initialization.
+                        _ = try BackupManager.shared.recoverFromFallback(context: container.mainContext)
                         // Idempotent à chaque lancement : une absence de
                         // registre ne peut jamais transformer rétroactivement
                         // un objet préexistant en objet « native ».
@@ -58,16 +81,20 @@ struct NexoraApp: App {
                         BackupIdentityRegistry.shared.markOperational()
                         identityInitializationError = ""
                         try InitialDataLoader.loadIfEmpty(context: container.mainContext)
-                        BackupManager.shared.recoverFromFallback(context: container.mainContext)
                         BackupManager.shared.autoBackup(context: container.mainContext)
                         MealService.shared.setModelContext(container.mainContext)
+                        initializationState = .ready
                     } catch {
                         BackupIdentityRegistry.shared.markFailed(error)
                         identityInitializationError = error.localizedDescription
+                        initializationState = .failed(error.localizedDescription)
                     }
                 }
             case .failure(let error):
-                print("NexoraApp: ModelContainer creation failed: \(error)")
+                Task { @MainActor in
+                    identityInitializationError = error.localizedDescription
+                    initializationState = .failed(error.localizedDescription)
+                }
             }
         }
     }

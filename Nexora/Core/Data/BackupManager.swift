@@ -1655,6 +1655,14 @@ final class BackupManager {
     /// Retourne l'URL du fichier créé.
     @MainActor
     func createPreRestoreSnapshot(context: ModelContext) throws -> URL {
+        try createPreRestoreSnapshot(
+            context: context,
+            at: Self.documentsURL(fileName: Self.preRestoreSnapshotFileName)
+        )
+    }
+
+    @MainActor
+    private func createPreRestoreSnapshot(context: ModelContext, at url: URL) throws -> URL {
         let fallback = try makeBackup(context: context)
         let identitySnapshot = try BackupIdentityRegistry.shared.snapshot(context: context)
         try BackupIdentityRegistry.shared.validateSnapshotEntries(identitySnapshot)
@@ -1746,7 +1754,9 @@ final class BackupManager {
     func restore(
         from backup: NexoraBackup,
         context: ModelContext,
-        afterApplying: (() throws -> Void)?
+        afterApplying: (() throws -> Void)?,
+        fallbackURLOverride: URL? = nil,
+        preRestoreSnapshotURLOverride: URL? = nil
     ) throws -> RestoreReport {
         // Refuser un graphe invalide avant de créer le snapshot, de supprimer
         // des objets SwiftData ou d'écrire un réglage utilisateur.
@@ -1761,7 +1771,11 @@ final class BackupManager {
 
         // 1. Créer instantané pré-restauration accessible à l'utilisateur.
         do {
-            _ = try createPreRestoreSnapshot(context: context)
+            if let preRestoreSnapshotURLOverride {
+                _ = try createPreRestoreSnapshot(context: context, at: preRestoreSnapshotURLOverride)
+            } else {
+                _ = try createPreRestoreSnapshot(context: context)
+            }
         } catch {
             throw BackupError.preRestoreSnapshotFailed
         }
@@ -1781,7 +1795,8 @@ final class BackupManager {
         )
 
         // 3. Snapshot sur disque : résiste à un crash de l'application.
-        let fallbackURL = try Self.documentsURL(fileName: Self.restoreFallbackFileName)
+        let fallbackURL = try fallbackURLOverride
+            ?? Self.documentsURL(fileName: Self.restoreFallbackFileName)
         do {
             let journal = try BackupRecoveryJournal(
                 snapshot: fallbackSnapshot,
@@ -1920,6 +1935,11 @@ final class BackupManager {
         return report
     }
 
+enum BackupRecoveryResult: Equatable {
+    case absent
+    case recovered
+}
+
     /// Tente de récupérer les données après un crash pendant une restauration.
     ///
     /// À appeler au lancement de l'application, avant `autoBackup`.
@@ -1929,50 +1949,64 @@ final class BackupManager {
     /// tentative après correction du problème.
     @MainActor
     @discardableResult
-    func recoverFromFallback(context: ModelContext) -> Bool {
-        guard let fallbackURL = try? Self.documentsURL(fileName: Self.restoreFallbackFileName),
-              FileManager.default.fileExists(atPath: fallbackURL.path) else {
-            return false
+    func recoverFromFallback(context: ModelContext) throws -> BackupRecoveryResult {
+        let fallbackURL = try Self.documentsURL(fileName: Self.restoreFallbackFileName)
+        return try recoverFromFallback(context: context, journalURL: fallbackURL)
+    }
+
+    @MainActor
+    @discardableResult
+    func recoverFromFallback(
+        context: ModelContext,
+        journalURL: URL,
+        afterApplying: (() throws -> Void)? = nil
+    ) throws -> BackupRecoveryResult {
+        let fallbackURL = journalURL
+        guard FileManager.default.fileExists(atPath: fallbackURL.path) else {
+            return .absent
         }
 
-        var recovered = false
+        let data = try Data(contentsOf: fallbackURL)
+        let journal: BackupRecoveryJournal
         do {
-            let data = try Data(contentsOf: fallbackURL)
+            journal = try Self.decodeRecoveryJournal(from: data)
+        } catch let journalError {
             do {
-                let journal = try Self.decodeRecoveryJournal(from: data)
-                switch journal.phase {
-                case .prepared:
-                    try applyRecoverySnapshot(journal.snapshot, context: context)
-                case .committed:
-                    // The target restore had already been committed before
-                    // the process stopped. Never reapply the old snapshot.
-                    break
-                }
-            } catch let error as BackupError {
-                guard case .invalidJSON = error else { throw error }
+                let snapshot = try Self.decodeRecoverySnapshot(from: data)
+                try applyRecoverySnapshot(snapshot, context: context)
+            } catch {
                 do {
-                    // Compatibility with the previous internal snapshot
-                    // format, which did not have a journal phase.
-                    let snapshot = try Self.decodeRecoverySnapshot(from: data)
-                    try applyRecoverySnapshot(snapshot, context: context)
-                } catch let snapshotError as BackupError {
-                    guard case .invalidJSON = snapshotError else { throw snapshotError }
-                    // Compatibility with an old fallback containing only
-                    // NexoraBackup. Its explicit UUIDs remain unclassified.
-                    let backup = try decodeBackup(from: data)
-                    try restore(from: backup, context: context)
+                    let backup = try Self.decodeBackup(from: data)
+                    let preRestoreURL = fallbackURL
+                        .deletingLastPathComponent()
+                        .appendingPathComponent(Self.preRestoreSnapshotFileName)
+                    try restore(
+                        from: backup,
+                        context: context,
+                        afterApplying: nil,
+                        fallbackURLOverride: fallbackURL,
+                        preRestoreSnapshotURLOverride: preRestoreURL
+                    )
+                    return .recovered
+                } catch {
+                    throw BackupError.verificationFailed(
+                        "journal présent mais illisible ou incompatible (journal: \(journalError.localizedDescription); contenu: \(error.localizedDescription))"
+                    )
                 }
             }
-            recovered = true
-            print("BackupManager: données récupérées depuis le fallback après crash.")
-        } catch {
-            print("BackupManager: récupération depuis le fallback échouée — \(error)")
+            try FileManager.default.removeItem(at: fallbackURL)
+            return .recovered
         }
 
-        if recovered {
-            try? FileManager.default.removeItem(at: fallbackURL)
+        switch journal.phase {
+        case .prepared:
+            try applyRecoverySnapshot(journal.snapshot, context: context)
+            try afterApplying?()
+        case .committed:
+            break
         }
-        return recovered
+        try FileManager.default.removeItem(at: fallbackURL)
+        return .recovered
     }
 
     /// Vérifie si un instantané pré-restauration existe.

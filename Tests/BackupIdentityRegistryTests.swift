@@ -25,6 +25,353 @@ final class BackupIdentityRegistryTests: XCTestCase {
         return try ModelContainer(for: schema, configurations: [configuration])
     }
 
+    private func makePersistentContainer(at storeURL: URL) throws -> ModelContainer {
+        let schema = Schema([
+            Program.self,
+            WorkoutTemplate.self,
+            ExerciseTemplate.self,
+            CompletedWorkout.self,
+            CompletedExercise.self,
+            CompletedSet.self,
+            MovieEntry.self,
+            SeriesEntry.self,
+            AnimeEntry.self,
+            GameEntry.self,
+            ProjectEntry.self,
+            LearningEntry.self,
+            FavoriteRecipe.self,
+            BackupIdentityRecord.self
+        ])
+        let configuration = ModelConfiguration(schema: schema, url: storeURL)
+        return try ModelContainer(for: schema, configurations: [configuration])
+    }
+
+    private func writeJournal(
+        phase: BackupRecoveryJournalPhase,
+        context: ModelContext,
+        to url: URL
+    ) throws {
+        let backup = try BackupManager.shared.makeBackup(context: context)
+        let records = try BackupIdentityRegistry.shared.snapshot(context: context)
+        let snapshot = try BackupRecoverySnapshot(backup: backup, identityRecords: records)
+        let journal = try BackupRecoveryJournal(snapshot: snapshot, phase: phase)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(journal).write(to: url, options: .atomic)
+    }
+
+    func testPreparedJournalRecoversAfterPersistentStoreReopen() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appendingPathComponent("store.sqlite")
+        let journalURL = root.appendingPathComponent("recovery.json")
+        let workoutID = UUID()
+        let exerciseID = UUID()
+        let setID = UUID()
+
+        var container: ModelContainer? = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            let program = Program(name: "Persistent program")
+            let templateWorkout = WorkoutTemplate(name: "Template", displayOrder: 0)
+            templateWorkout.program = program
+            let templateExercise = ExerciseTemplate(
+                name: "Template exercise", targetSets: 2, targetReps: "8", displayOrder: 0
+            )
+            templateExercise.workout = templateWorkout
+            context.insert(program)
+
+            let workout = CompletedWorkout(programName: "Persistent program", workoutName: "Session")
+            workout.id = workoutID
+            let exercise = CompletedExercise(exerciseName: "Squat", displayOrder: 0)
+            exercise.id = exerciseID
+            exercise.workout = workout
+            let set = CompletedSet(weight: 80, reps: 8, setNumber: 1)
+            set.id = setID
+            set.exercise = exercise
+            context.insert(workout)
+            context.insert(MovieEntry(title: "Persistent movie", status: .completed))
+            context.insert(FavoriteRecipe(recipeID: "persistent-recipe"))
+            try context.save()
+            BackupIdentityRegistry.shared.markOperational()
+            try BackupIdentityRegistry.shared.bootstrapExistingObjects(context: context)
+            try writeJournal(phase: .prepared, context: context, to: journalURL)
+
+            try BackupManager.shared.deleteAllData(context: context)
+            try context.save()
+        }
+        container = nil
+
+        container = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            XCTAssertThrowsError(
+                try BackupManager.shared.recoverFromFallback(
+                    context: context,
+                    journalURL: journalURL,
+                    afterApplying: {
+                        throw NSError(domain: "RecoveryInterruption", code: 1)
+                    }
+                )
+            )
+            XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
+        }
+        container = nil
+
+        container = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            XCTAssertEqual(
+                try BackupManager.shared.recoverFromFallback(context: context, journalURL: journalURL),
+                .recovered
+            )
+            let workouts = try context.fetch(FetchDescriptor<CompletedWorkout>())
+            XCTAssertEqual(workouts.map(\.id), [workoutID])
+            let exercises = try XCTUnwrap(workouts.first).exercises
+            XCTAssertEqual(exercises.map(\.id), [exerciseID])
+            XCTAssertEqual(exercises.first?.sets.map(\.id), [setID])
+            XCTAssertEqual(exercises.first?.workout?.id, workoutID)
+            XCTAssertEqual(exercises.first?.sets.first?.exercise?.id, exerciseID)
+            XCTAssertEqual(try context.fetch(FetchDescriptor<Program>()).count, 1)
+            XCTAssertEqual(try context.fetch(FetchDescriptor<WorkoutTemplate>()).count, 1)
+            XCTAssertEqual(try context.fetch(FetchDescriptor<ExerciseTemplate>()).count, 1)
+            XCTAssertEqual(try context.fetch(FetchDescriptor<MovieEntry>()).map(\.title), ["Persistent movie"])
+            XCTAssertEqual(try context.fetch(FetchDescriptor<FavoriteRecipe>()).map(\.recipeID), ["persistent-recipe"])
+            XCTAssertTrue(try BackupIdentityRegistry.shared.validate(context: context).isValid)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<BackupIdentityRecord>()), 8)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: journalURL.path))
+            XCTAssertEqual(
+                try BackupManager.shared.recoverFromFallback(context: context, journalURL: journalURL),
+                .absent
+            )
+        }
+        container = nil
+    }
+
+    func testMissingJournalLeavesPersistentStoreUntouched() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appendingPathComponent("store.sqlite")
+        let missingJournalURL = root.appendingPathComponent("missing.json")
+        let expectedID = UUID()
+
+        var container: ModelContainer? = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            let workout = CompletedWorkout(programName: "Keep", workoutName: "Keep")
+            workout.id = expectedID
+            context.insert(workout)
+            try context.save()
+        }
+        container = nil
+
+        container = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            XCTAssertEqual(
+                try BackupManager.shared.recoverFromFallback(context: context, journalURL: missingJournalURL),
+                .absent
+            )
+            XCTAssertEqual(try context.fetch(FetchDescriptor<CompletedWorkout>()).map(\.id), [expectedID])
+        }
+        container = nil
+    }
+
+    func testLegacyInternalSnapshotRecoversAfterPersistentStoreReopen() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appendingPathComponent("store.sqlite")
+        let journalURL = root.appendingPathComponent("legacy-snapshot.json")
+        let expectedID = UUID()
+
+        var container: ModelContainer? = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            let workout = CompletedWorkout(programName: "Legacy", workoutName: "Session")
+            workout.id = expectedID
+            context.insert(workout)
+            try context.save()
+            BackupIdentityRegistry.shared.markOperational()
+            try BackupIdentityRegistry.shared.bootstrapExistingObjects(context: context)
+            let snapshot = try BackupRecoverySnapshot(
+                backup: BackupManager.shared.makeBackup(context: context),
+                identityRecords: BackupIdentityRegistry.shared.snapshot(context: context)
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(snapshot).write(to: journalURL, options: .atomic)
+            try BackupManager.shared.deleteAllData(context: context)
+            try context.save()
+        }
+        container = nil
+
+        container = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            XCTAssertEqual(
+                try BackupManager.shared.recoverFromFallback(context: context, journalURL: journalURL),
+                .recovered
+            )
+            XCTAssertEqual(try context.fetch(FetchDescriptor<CompletedWorkout>()).map(\.id), [expectedID])
+            XCTAssertTrue(try BackupIdentityRegistry.shared.validate(context: context).isValid)
+        }
+        container = nil
+    }
+
+    func testLegacyRawBackupRecoversAfterPersistentStoreReopen() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appendingPathComponent("store.sqlite")
+        let journalURL = root.appendingPathComponent("legacy-backup.json")
+        let expectedID = UUID()
+
+        var container: ModelContainer? = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            let workout = CompletedWorkout(programName: "Legacy raw", workoutName: "Session")
+            workout.id = expectedID
+            context.insert(workout)
+            try context.save()
+            let backup = try BackupManager.shared.makeBackup(context: context)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(backup).write(to: journalURL, options: .atomic)
+            try BackupManager.shared.deleteAllData(context: context)
+            try context.save()
+        }
+        container = nil
+
+        container = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            XCTAssertEqual(
+                try BackupManager.shared.recoverFromFallback(context: context, journalURL: journalURL),
+                .recovered
+            )
+            XCTAssertEqual(try context.fetch(FetchDescriptor<CompletedWorkout>()).map(\.id), [expectedID])
+            XCTAssertTrue(try BackupIdentityRegistry.shared.validate(context: context).isValid)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: journalURL.path))
+        }
+        container = nil
+    }
+
+    func testInvalidJournalVariantsArePreservedWithoutChangingStore() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let seedContainer = try makeContainer()
+        let seedContext = seedContainer.mainContext
+        let seedWorkout = CompletedWorkout(programName: "Seed", workoutName: "Seed")
+        seedContext.insert(seedWorkout)
+        try seedContext.save()
+        BackupIdentityRegistry.shared.markOperational()
+        try BackupIdentityRegistry.shared.bootstrapExistingObjects(context: seedContext)
+        let snapshot = try BackupRecoverySnapshot(
+            backup: BackupManager.shared.makeBackup(context: seedContext),
+            identityRecords: BackupIdentityRegistry.shared.snapshot(context: seedContext)
+        )
+        let journal = try BackupRecoveryJournal(snapshot: snapshot, phase: .prepared)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let validJournalData = try encoder.encode(journal)
+        var checksumObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: validJournalData) as? [String: Any]
+        )
+        checksumObject["checksum"] = String(repeating: "0", count: 64)
+        let invalidChecksum = try JSONSerialization.data(withJSONObject: checksumObject)
+        var versionObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: validJournalData) as? [String: Any]
+        )
+        versionObject["version"] = BackupRecoveryJournal.currentVersion + 1
+        let unknownVersion = try JSONSerialization.data(withJSONObject: versionObject)
+
+        let invalidFiles: [(String, Data)] = [
+            ("corrupt.json", Data("{".utf8)),
+            ("checksum.json", invalidChecksum),
+            ("unknown-version.json", unknownVersion)
+        ]
+        for (fileName, bytes) in invalidFiles {
+            let caseRoot = root.appendingPathComponent(fileName)
+            try FileManager.default.createDirectory(at: caseRoot, withIntermediateDirectories: true)
+            let storeURL = caseRoot.appendingPathComponent("store.sqlite")
+            let journalURL = caseRoot.appendingPathComponent("recovery.json")
+            let expectedID = UUID()
+            var container: ModelContainer? = try makePersistentContainer(at: storeURL)
+            do {
+                let context = try XCTUnwrap(container).mainContext
+                let existing = CompletedWorkout(programName: "Keep", workoutName: "Keep")
+                existing.id = expectedID
+                context.insert(existing)
+                try context.save()
+                try bytes.write(to: journalURL, options: .atomic)
+            }
+            container = nil
+
+            container = try makePersistentContainer(at: storeURL)
+            do {
+                let context = try XCTUnwrap(container).mainContext
+                XCTAssertThrowsError(
+                    try BackupManager.shared.recoverFromFallback(context: context, journalURL: journalURL)
+                )
+                XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
+                XCTAssertEqual(try Data(contentsOf: journalURL), bytes)
+                XCTAssertEqual(try context.fetch(FetchDescriptor<CompletedWorkout>()).map(\.id), [expectedID])
+            }
+            container = nil
+        }
+    }
+
+    func testCommittedJournalKeepsPersistedReplacementAfterReopen() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appendingPathComponent("store.sqlite")
+        let journalURL = root.appendingPathComponent("recovery.json")
+        let replacementID = UUID()
+
+        var container: ModelContainer? = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            let original = CompletedWorkout(programName: "Old", workoutName: "Old")
+            context.insert(original)
+            try context.save()
+            BackupIdentityRegistry.shared.markOperational()
+            try BackupIdentityRegistry.shared.bootstrapExistingObjects(context: context)
+            try writeJournal(phase: .committed, context: context, to: journalURL)
+
+            try BackupManager.shared.deleteAllData(context: context)
+            let replacement = CompletedWorkout(programName: "New", workoutName: "New")
+            replacement.id = replacementID
+            context.insert(replacement)
+            try context.save()
+        }
+        container = nil
+
+        container = try makePersistentContainer(at: storeURL)
+        do {
+            let context = try XCTUnwrap(container).mainContext
+            XCTAssertEqual(
+                try BackupManager.shared.recoverFromFallback(context: context, journalURL: journalURL),
+                .recovered
+            )
+            XCTAssertEqual(try context.fetch(FetchDescriptor<CompletedWorkout>()).map(\.id), [replacementID])
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<CompletedWorkout>()), 1)
+        }
+        container = nil
+    }
+
     func testDeleteAllDataRemovesRelationshipGraphWithoutConstraintFailure() throws {
         let container = try makeContainer()
         let context = container.mainContext
