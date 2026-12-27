@@ -81,9 +81,15 @@ struct NexoraApp: App {
                         BackupIdentityRegistry.shared.markOperational()
                         identityInitializationError = ""
                         try InitialDataLoader.loadIfEmpty(context: container.mainContext)
-                        BackupManager.shared.autoBackup(context: container.mainContext)
                         MealService.shared.setModelContext(container.mainContext)
                         initializationState = .ready
+
+                        // Backup encoding walks every persisted model and is not
+                        // required to make the already-validated store usable.
+                        Task { @MainActor in
+                            await Task.yield()
+                            BackupManager.shared.autoBackup(context: container.mainContext)
+                        }
                     } catch {
                         BackupIdentityRegistry.shared.markFailed(error)
                         identityInitializationError = error.localizedDescription

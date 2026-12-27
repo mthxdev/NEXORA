@@ -463,9 +463,14 @@ final class BackupIdentityRegistry {
         guard registryAvailable(in: context) else {
             throw BackupIdentityRegistryError.unavailable
         }
+        var existingRegistryKeys = Set(
+            try context.fetch(FetchDescriptor<BackupIdentityRecord>()).map(\.registryKey)
+        )
         var insertedRecords: [BackupIdentityRecord] = []
         for object in try allBusinessObjects(in: context) {
-            if let descriptor = Self.descriptor(for: object), try find(descriptor: descriptor, in: context) == nil {
+            if let descriptor = Self.descriptor(for: object) {
+                let key = Self.key(for: descriptor)
+                guard existingRegistryKeys.insert(key).inserted else { continue }
                 let record = BackupIdentityRecord(
                     modelType: descriptor.type,
                     objectUUID: descriptor.id,
@@ -476,6 +481,7 @@ final class BackupIdentityRegistry {
                 insertedRecords.append(record)
             }
         }
+        guard !insertedRecords.isEmpty else { return }
         do {
             try context.save()
         } catch {
@@ -493,8 +499,21 @@ final class BackupIdentityRegistry {
     func validate(context: ModelContext) throws -> BackupIdentityValidationReport {
         try ensureRegistryAvailable(in: context)
         let records = try context.fetch(FetchDescriptor<BackupIdentityRecord>())
+        let businessObjects = try allBusinessObjects(in: context)
         var issues: [BackupIdentityIssue] = []
         var keys = Set<String>()
+        let registryKeys = Set(records.map(\.registryKey))
+        var objectKeys = Set<String>()
+        var objectDescriptors: [(type: BackupIdentityModelType, id: UUID, key: String)] = []
+
+        for object in businessObjects {
+            guard let descriptor = Self.descriptor(for: object) else { continue }
+            let key = Self.key(for: descriptor)
+            if !objectKeys.insert(key).inserted {
+                issues.append(.init(kind: .duplicateLogicalKey, modelType: descriptor.type.rawValue, objectUUID: descriptor.id, detail: key))
+            }
+            objectDescriptors.append((descriptor.type, descriptor.id, key))
+        }
 
         for record in records {
             let key = "\(record.modelType)|\(record.objectUUID.uuidString.lowercased())"
@@ -504,7 +523,7 @@ final class BackupIdentityRegistry {
             if record.registryKey != key {
                 issues.append(.init(kind: .invalidMetadata, modelType: record.modelType, objectUUID: record.objectUUID, detail: "registryKey=\(record.registryKey), attendu=\(key)"))
             }
-            guard let type = BackupIdentityModelType(rawValue: record.modelType),
+            guard BackupIdentityModelType(rawValue: record.modelType) != nil,
                   let origin = BackupIdentityOrigin(rawValue: record.originRaw),
                   let evidence = BackupIdentityEvidence(rawValue: record.evidenceRaw) else {
                 issues.append(.init(kind: .invalidMetadata, modelType: record.modelType, objectUUID: record.objectUUID, detail: record.registryKey))
@@ -539,21 +558,18 @@ final class BackupIdentityRegistry {
             } else if record.derivationKeyHash != nil {
                 issues.append(.init(kind: .invalidMetadata, modelType: record.modelType, objectUUID: record.objectUUID, detail: "hash de dérivation inattendu"))
             }
-            if try !contains(type: type, id: record.objectUUID, in: context) {
+            if !objectKeys.contains(key) {
                 issues.append(.init(kind: .orphanRecord, modelType: record.modelType, objectUUID: record.objectUUID, detail: record.registryKey))
             }
         }
 
-        var objectKeys = Set<String>()
-        for object in try allBusinessObjects(in: context) {
-            guard let descriptor = Self.descriptor(for: object) else { continue }
-            let key = "\(descriptor.type.rawValue)|\(descriptor.id.uuidString.lowercased())"
-            if !objectKeys.insert(key).inserted {
-                issues.append(.init(kind: .duplicateLogicalKey, modelType: descriptor.type.rawValue, objectUUID: descriptor.id, detail: key))
-            }
-            if try find(descriptor: descriptor, in: context) == nil {
-                issues.append(.init(kind: .missingRecord, modelType: descriptor.type.rawValue, objectUUID: descriptor.id, detail: descriptor.type.rawValue))
-            }
+        for descriptor in objectDescriptors where !registryKeys.contains(descriptor.key) {
+            issues.append(.init(
+                kind: .missingRecord,
+                modelType: descriptor.type.rawValue,
+                objectUUID: descriptor.id,
+                detail: descriptor.type.rawValue
+            ))
         }
         return BackupIdentityValidationReport(issues: issues)
     }

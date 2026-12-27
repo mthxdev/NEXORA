@@ -685,12 +685,14 @@ final class BackupIdentityRegistryTests: XCTestCase {
         try context.save()
 
         try BackupIdentityRegistry.shared.bootstrapExistingObjects(context: context)
+        try BackupIdentityRegistry.shared.bootstrapExistingObjects(context: context)
         let report = try BackupIdentityRegistry.shared.validate(context: context)
 
         XCTAssertTrue(report.isValid)
         let record = try XCTUnwrap(try context.fetch(FetchDescriptor<BackupIdentityRecord>()).first)
         XCTAssertEqual(record.origin, .unclassified)
         XCTAssertEqual(record.evidence, .preRegistryObject)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<BackupIdentityRecord>()).count, 1)
     }
 
     func testValidationDetectsMissingAndOrphanRecords() throws {

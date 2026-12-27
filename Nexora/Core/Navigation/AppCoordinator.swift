@@ -1,10 +1,28 @@
 import SwiftUI
 
-enum AppTab: Hashable, CaseIterable {
+enum AppTab: String, Hashable, CaseIterable {
     case home
     case muscuLog
     case chill
     case settings
+
+    var title: String {
+        switch self {
+        case .home: "Accueil"
+        case .muscuLog: "MuscuLog"
+        case .chill: "Chill"
+        case .settings: "Réglages"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .home: "house.fill"
+        case .muscuLog: "dumbbell.fill"
+        case .chill: "wind"
+        case .settings: "gearshape.fill"
+        }
+    }
 }
 
 struct AppCoordinator: View {
@@ -12,33 +30,31 @@ struct AppCoordinator: View {
     
     var body: some View {
         TabView(selection: $selectedTab) {
-            NexoraHomeView()
-                .tabItem {
-                    Label("Accueil", systemImage: "house.fill")
-                }
-                .tag(AppTab.home)
-            
-            MuscuLogTabView()
-                .tabItem {
-                    Label("MuscuLog", systemImage: "dumbbell.fill")
-                }
-                .tag(AppTab.muscuLog)
+            ForEach(AppTab.allCases, id: \.self) { tab in
+                tabContent(for: tab)
+                    .tabItem {
+                        Label(tab.title, systemImage: tab.systemImage)
+                    }
+                    .tag(tab)
+            }
+        }
+        .tint(.accentColor)
+    }
 
+    @ViewBuilder
+    private func tabContent(for tab: AppTab) -> some View {
+        switch tab {
+        case .home:
+            NexoraHomeView()
+        case .muscuLog:
+            MuscuLogTabView()
+        case .chill:
             NavigationStack {
                 ChillHomeView()
             }
-            .tabItem {
-                Label("Chill", systemImage: "wind")
-            }
-            .tag(AppTab.chill)
-
+        case .settings:
             NexoraSettingsView()
-                .tabItem {
-                    Label("Réglages", systemImage: "gearshape.fill")
-                }
-                .tag(AppTab.settings)
         }
-        .tint(.accentColor)
     }
 }
 

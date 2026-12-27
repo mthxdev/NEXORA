@@ -13,6 +13,9 @@ struct ActiveWorkoutView: View {
 
     @State private var completedWorkout: CompletedWorkout?
     @State private var showingCancelAlert = false
+    @State private var showingFinishSaveError = false
+    @State private var finishSaveErrorMessage = "La séance reste ouverte. Vous pouvez réessayer."
+    @State private var isFinalizingWorkout = false
     @State private var showingAddExercise = false
     @State private var newExerciseName = ""
     @State private var newExerciseTargetSets = 3
@@ -45,6 +48,11 @@ struct ActiveWorkoutView: View {
                     }
                     .bold()
                 }
+            }
+            .alert("Impossible d’enregistrer la séance", isPresented: $showingFinishSaveError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(finishSaveErrorMessage)
             }
             .alert("Nouvel exercice", isPresented: $showingAddExercise) {
                 TextField("Nom de l'exercice", text: $newExerciseName)
@@ -371,14 +379,34 @@ struct ActiveWorkoutView: View {
 
     private func finishWorkout() {
         MainActor.assumeIsolated {
-            completedWorkout?.finishedAt = Date()
-            saveContext()
-            
+            guard !isFinalizingWorkout, let completedWorkout else { return }
+            isFinalizingWorkout = true
+            let previousFinishedAt = completedWorkout.finishedAt
+            completedWorkout.finishedAt = Date()
+
+            do {
+                try BackupIdentityRegistry.shared.ensureOperational()
+                try modelContext.save()
+            } catch {
+                // SwiftData keeps a failed mutation in the shared context.
+                // Restore this field so a later unrelated save cannot finish
+                // the workout after the user was told it remains open.
+                completedWorkout.finishedAt = previousFinishedAt
+                isFinalizingWorkout = false
+                finishSaveErrorMessage = "La séance reste ouverte. L’enregistrement a échoué : \(error.localizedDescription)"
+                showingFinishSaveError = true
+                return
+            }
+
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
-            
-            BackupManager.shared.autoBackup(context: modelContext)
             dismiss()
+
+            // Preserve the automatic backup, but do not include its full-store
+            // serialization and file writes in the user-visible finish action.
+            Task { @MainActor in
+                BackupManager.shared.autoBackup(context: modelContext)
+            }
         }
     }
 
