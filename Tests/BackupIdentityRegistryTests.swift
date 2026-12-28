@@ -606,7 +606,9 @@ final class BackupIdentityRegistryTests: XCTestCase {
                 XCTAssertTrue(exercise.sets.allSatisfy { $0.exercise?.id == exercise.id })
             }
         }
-        let firstExercise = try XCTUnwrap(recoveredWorkouts.first?.exercises.first)
+        let firstExercise = try XCTUnwrap(
+            recoveredWorkouts.first?.exercises.sorted { $0.displayOrder < $1.displayOrder }.first
+        )
         XCTAssertEqual(firstExercise.id, expectedIDs[0].1)
         let firstExerciseSets = firstExercise.sets.sorted { $0.setNumber < $1.setNumber }
         XCTAssertEqual(firstExerciseSets.map(\.id), expectedIDs[0].2)
