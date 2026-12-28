@@ -8,11 +8,13 @@ final class ChillSessionTimelineTests: XCTestCase {
     }
 
     @MainActor
-    func testAppDeclaresAudioBackgroundModeForChillPlayback() {
+    func testAppDeclaresAudioBackgroundModeAndLaunchScreen() {
         let appBundle = Bundle(for: ChillAudioService.self)
         let backgroundModes = appBundle.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+        let launchScreen = appBundle.object(forInfoDictionaryKey: "UILaunchScreen") as? [String: Any]
 
         XCTAssertTrue(backgroundModes?.contains("audio") == true)
+        XCTAssertNotNil(launchScreen)
     }
 
     func testPresetPatternsMatchTheirPublishedDurations() {
