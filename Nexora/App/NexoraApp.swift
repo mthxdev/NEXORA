@@ -7,6 +7,7 @@ struct NexoraApp: App {
     @AppStorage("appearance") private var appearance: AppAppearance = .system
     @AppStorage("backupIdentityInitializationError") private var identityInitializationError = ""
     @State private var initializationState: InitializationState = .pending
+    @StateObject private var workoutSessionManager = WorkoutSessionManager()
 
     private enum InitializationState {
         case pending
@@ -34,6 +35,7 @@ struct NexoraApp: App {
                     )
                 }
             }
+                .environmentObject(workoutSessionManager)
                 .preferredColorScheme(appearance.colorScheme)
                 .alert(
                     "Registre de sauvegarde indisponible",
@@ -81,6 +83,7 @@ struct NexoraApp: App {
                         BackupIdentityRegistry.shared.markOperational()
                         identityInitializationError = ""
                         try InitialDataLoader.loadIfEmpty(context: container.mainContext)
+                        workoutSessionManager.recover(context: container.mainContext)
                         MealService.shared.setModelContext(container.mainContext)
                         initializationState = .ready
 

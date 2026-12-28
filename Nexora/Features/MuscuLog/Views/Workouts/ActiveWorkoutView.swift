@@ -7,15 +7,20 @@ struct ActiveWorkoutView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var workoutSessionManager: WorkoutSessionManager
 
     let workoutTemplate: WorkoutTemplate
     let existingWorkout: CompletedWorkout?
 
-    @State private var completedWorkout: CompletedWorkout?
+    private var completedWorkout: CompletedWorkout? {
+        workoutSessionManager.activeWorkout
+    }
+
     @State private var showingCancelAlert = false
     @State private var showingFinishSaveError = false
     @State private var finishSaveErrorMessage = "La séance reste ouverte. Vous pouvez réessayer."
-    @State private var isFinalizingWorkout = false
+    @State private var showingSessionError = false
+    @State private var sessionErrorMessage = ""
     @State private var showingAddExercise = false
     @State private var newExerciseName = ""
     @State private var newExerciseTargetSets = 3
@@ -42,17 +47,32 @@ struct ActiveWorkoutView: View {
                         }
                         .foregroundStyle(.red)
                     }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Terminer") {
-                        finishWorkout()
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Terminer") {
+                            finishWorkout()
+                        }
+                        .bold()
                     }
-                    .bold()
+                    ToolbarItem(placement: .bottomBar) {
+                        if workoutSessionManager.state == .running || workoutSessionManager.state == .paused {
+                            Button(action: togglePauseResume) {
+                                Label(
+                                    workoutSessionManager.state == .paused ? "Reprendre" : "Pause",
+                                    systemImage: workoutSessionManager.state == .paused ? "play.fill" : "pause.fill"
+                                )
+                            }
+                        }
+                    }
                 }
-            }
             .alert("Impossible d’enregistrer la séance", isPresented: $showingFinishSaveError) {
                 Button("OK", role: .cancel) { }
             } message: {
                 Text(finishSaveErrorMessage)
+            }
+            .alert("Séance indisponible", isPresented: $showingSessionError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(sessionErrorMessage)
             }
             .alert("Nouvel exercice", isPresented: $showingAddExercise) {
                 TextField("Nom de l'exercice", text: $newExerciseName)
@@ -181,61 +201,34 @@ struct ActiveWorkoutView: View {
         }
     }
 
-    @MainActor
-    private func getPreviousExercise(name: String) -> CompletedExercise? {
-        let descriptor = FetchDescriptor<CompletedWorkout>(sortBy: [SortDescriptor(\.date, order: .reverse)])
-        let allWorkouts = (try? modelContext.fetch(descriptor)) ?? []
-        
-        for w in allWorkouts {
-            if let ex = w.exercises.first(where: { $0.exerciseName == name }) {
-                return ex
-            }
-        }
-        return nil
-    }
-
     private func startWorkout() {
         MainActor.assumeIsolated {
-            guard completedWorkout == nil else { return }
-
-            if let existingWorkout {
-                completedWorkout = existingWorkout
-                return
-            }
-
-            let newCompletedWorkout = CompletedWorkout(
-                programName: workoutTemplate.program?.name ?? "Sans programme",
-                workoutName: workoutTemplate.name
-            )
             do {
-                try BackupIdentityRegistry.shared.insertNative(newCompletedWorkout, into: modelContext)
-
-                let sortedTemplates = workoutTemplate.exercises.sorted(by: { $0.displayOrder < $1.displayOrder })
-
-                for (index, exTemplate) in sortedTemplates.enumerated() {
-                    let compEx = CompletedExercise(exerciseName: exTemplate.name, displayOrder: index)
-                    compEx.workout = newCompletedWorkout
-                    try BackupIdentityRegistry.shared.insertNative(compEx, into: modelContext)
-
-                    let previousEx = getPreviousExercise(name: exTemplate.name)
-
-                    for i in 1...exTemplate.targetSets {
-                        let prevSet = previousEx?.sets.first(where: { $0.setNumber == i })
-                        let weight = prevSet?.weight ?? 0
-                        let reps = prevSet?.reps ?? 0
-
-                        let compSet = CompletedSet(weight: weight, reps: reps, setNumber: i)
-                        compSet.exercise = compEx
-                        try BackupIdentityRegistry.shared.insertNative(compSet, into: modelContext)
-                    }
+                if let existingWorkout {
+                    _ = try workoutSessionManager.adopt(existingWorkout, in: modelContext)
+                } else {
+                    _ = try workoutSessionManager.start(from: workoutTemplate, in: modelContext)
                 }
             } catch {
                 BackupIdentityRegistry.shared.report(error)
-                return
+                sessionErrorMessage = error.localizedDescription
+                showingSessionError = true
             }
+        }
+    }
 
-            completedWorkout = newCompletedWorkout
-            saveContext()
+    private func togglePauseResume() {
+        MainActor.assumeIsolated {
+            do {
+                if workoutSessionManager.state == .paused {
+                    try workoutSessionManager.resume()
+                } else {
+                    try workoutSessionManager.pause()
+                }
+            } catch {
+                sessionErrorMessage = error.localizedDescription
+                showingSessionError = true
+            }
         }
     }
 
@@ -317,8 +310,7 @@ struct ActiveWorkoutView: View {
             DebugLog.shared.append("MUTATE saveContext")
             #endif
             do {
-                try BackupIdentityRegistry.shared.ensureOperational()
-                try modelContext.save()
+                try workoutSessionManager.saveProgress(in: modelContext)
             } catch {
                 BackupIdentityRegistry.shared.report(error)
             }
@@ -379,20 +371,9 @@ struct ActiveWorkoutView: View {
 
     private func finishWorkout() {
         MainActor.assumeIsolated {
-            guard !isFinalizingWorkout, let completedWorkout else { return }
-            isFinalizingWorkout = true
-            let previousFinishedAt = completedWorkout.finishedAt
-            completedWorkout.finishedAt = Date()
-
             do {
-                try BackupIdentityRegistry.shared.ensureOperational()
-                try modelContext.save()
+                try workoutSessionManager.finish(in: modelContext)
             } catch {
-                // SwiftData keeps a failed mutation in the shared context.
-                // Restore this field so a later unrelated save cannot finish
-                // the workout after the user was told it remains open.
-                completedWorkout.finishedAt = previousFinishedAt
-                isFinalizingWorkout = false
                 finishSaveErrorMessage = "La séance reste ouverte. L’enregistrement a échoué : \(error.localizedDescription)"
                 showingFinishSaveError = true
                 return
@@ -412,14 +393,13 @@ struct ActiveWorkoutView: View {
 
     private func cancelWorkout() {
         MainActor.assumeIsolated {
-            if let completedWorkout {
-                do {
-                    try BackupIdentityRegistry.shared.deleteTracked(completedWorkout, from: modelContext)
-                } catch {
-                    BackupIdentityRegistry.shared.report(error)
-                    return
-                }
-                saveContext()
+            do {
+                try workoutSessionManager.cancel(in: modelContext)
+            } catch {
+                BackupIdentityRegistry.shared.report(error)
+                sessionErrorMessage = error.localizedDescription
+                showingSessionError = true
+                return
             }
             dismiss()
         }
