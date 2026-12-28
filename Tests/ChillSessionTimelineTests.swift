@@ -8,13 +8,17 @@ final class ChillSessionTimelineTests: XCTestCase {
     }
 
     @MainActor
-    func testAppDeclaresAudioBackgroundModeAndLaunchScreen() {
+    func testAppInfoPlistPreservesLaunchAudioAndInterfaceSettings() {
         let appBundle = Bundle(for: ChillAudioService.self)
         let backgroundModes = appBundle.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
         let launchScreen = appBundle.object(forInfoDictionaryKey: "UILaunchScreen") as? [String: Any]
+        let orientations = appBundle.object(forInfoDictionaryKey: "UISupportedInterfaceOrientations") as? [String]
 
         XCTAssertTrue(backgroundModes?.contains("audio") == true)
         XCTAssertNotNil(launchScreen)
+        XCTAssertEqual(appBundle.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool, true)
+        XCTAssertEqual(appBundle.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") as? Bool, true)
+        XCTAssertEqual(orientations, ["UIInterfaceOrientationPortrait"])
     }
 
     func testPresetPatternsMatchTheirPublishedDurations() {

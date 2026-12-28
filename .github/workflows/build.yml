@@ -38,6 +38,22 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Verify XcodeGen Info.plist
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+
+          path = Path("BuildSupport/Nexora-Info.plist")
+          info = plistlib.loads(path.read_bytes())
+          assert info.get("UILaunchScreen") == {}, "Generated Info.plist is missing UILaunchScreen"
+          assert info.get("UIBackgroundModes") == ["audio"], "Generated Info.plist lost background audio"
+          assert info.get("UIFileSharingEnabled") is True, "Generated Info.plist lost Files sharing"
+          assert info.get("LSSupportsOpeningDocumentsInPlace") is True, "Generated Info.plist lost document access"
+          assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], "Generated Info.plist changed iPhone orientation"
+          print(f"Verified generated {path}: launch, audio, file sharing, and portrait settings")
+          PY
+
       - name: Downgrade Project Format
         run: |
           # Force the project objectVersion back to 56 (Xcode 15 compatible)
@@ -86,6 +102,16 @@ jobs:
             -only-testing:NexoraTests \
             -derivedDataPath build 2>&1 | tee tests.log
 
+      - name: Capture iPhone 16 Pro viewport
+        run: |
+          app_path=build/Build/Products/Debug-iphonesimulator/Nexora.app
+          test -d "$app_path"
+          xcrun simctl bootstatus "$SIMULATOR_ID" -b
+          xcrun simctl install "$SIMULATOR_ID" "$app_path"
+          xcrun simctl launch "$SIMULATOR_ID" com.mathieu.musculog
+          sleep 3
+          xcrun simctl io "$SIMULATOR_ID" screenshot Nexora-iPhone16Pro.png
+
       - name: Clean build directory
         run: rm -rf build
 
@@ -131,6 +157,27 @@ jobs:
           unzip -t Nexora.ipa
           python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); names=z.namelist(); assert "Payload/Nexora.app/Info.plist" in names, "IPA is missing Payload/Nexora.app/Info.plist"' Nexora.ipa
 
+      - name: Verify packaged Info.plist
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          import zipfile
+
+          with zipfile.ZipFile("Nexora.ipa") as archive:
+              info = plistlib.loads(archive.read("Payload/Nexora.app/Info.plist"))
+          assert info.get("UILaunchScreen") == {}, "IPA is missing UILaunchScreen"
+          assert info.get("UIBackgroundModes") == ["audio"], "IPA lost background audio"
+          assert info.get("UIFileSharingEnabled") is True, "IPA lost Files sharing"
+          assert info.get("LSSupportsOpeningDocumentsInPlace") is True, "IPA lost document access"
+          assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], "IPA changed iPhone orientation"
+          assert info.get("CFBundleShortVersionString") == "2.0", "IPA marketing version is wrong"
+          assert info.get("CFBundleVersion") == "11", "IPA build number is wrong"
+          print(
+              "Verified IPA Info.plist: launch, audio, file sharing, portrait, "
+              f"version {info['CFBundleShortVersionString']} ({info['CFBundleVersion']})"
+          )
+          PY
+
       - name: Verify icon in built app
         run: |
           python3 Tools/verify_ipa_icon.py Nexora.ipa Payload/Nexora.app \
@@ -149,4 +196,11 @@ jobs:
         with:
           name: Nexora-icon-proof
           path: icon-proof/
+          retention-days: 90
+
+      - name: Upload iPhone 16 Pro viewport screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexora-iPhone16Pro-viewport
+          path: Nexora-iPhone16Pro.png
           retention-days: 90

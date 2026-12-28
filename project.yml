@@ -22,11 +22,17 @@ targets:
     info:
       path: BuildSupport/Nexora-Info.plist
       properties:
+        CFBundleDisplayName: Nexora
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UIApplicationSupportsIndirectInputEvents: true
         UIBackgroundModes:
           - audio
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
     frameworks:
       - System: UserNotifications
     settings:
