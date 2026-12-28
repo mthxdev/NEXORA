@@ -7,6 +7,14 @@ final class ChillSessionTimelineTests: XCTestCase {
         XCTAssertEqual(Set(AppTab.allCases), Set([.home, .muscuLog, .chill, .settings]))
     }
 
+    @MainActor
+    func testAppDeclaresAudioBackgroundModeForChillPlayback() {
+        let appBundle = Bundle(for: ChillAudioService.self)
+        let backgroundModes = appBundle.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+
+        XCTAssertTrue(backgroundModes?.contains("audio") == true)
+    }
+
     func testPresetPatternsMatchTheirPublishedDurations() {
         XCTAssertEqual(ChillBreathingMode.coherence.pattern(customInhale: 2, customExhale: 10), .coherence)
         XCTAssertEqual(ChillBreathingMode.fourSix.pattern(customInhale: 2, customExhale: 10), .fourSix)

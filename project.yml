@@ -19,6 +19,11 @@ targets:
     # Ne PAS déclarer Assets.xcassets dans `resources` : il est déjà compilé
     # par le target via `sources`. Le déclarer deux fois dupliquait
     # Assets.car dans le bundle et pouvait faire échouer actool.
+    info:
+      path: BuildSupport/Nexora-Info.plist
+      properties:
+        UIBackgroundModes:
+          - audio
     frameworks:
       - System: UserNotifications
     settings:
@@ -28,7 +33,6 @@ targets:
         # Incrémenté à chaque livraison : SpringBoard ne régénère pas le cache
         # d'icônes si CFBundleVersion ne change pas.
         CURRENT_PROJECT_VERSION: 11
-        GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Nexora
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
