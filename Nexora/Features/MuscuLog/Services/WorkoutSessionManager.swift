@@ -147,11 +147,11 @@ final class WorkoutSessionManager: ObservableObject {
     private var pausedBeganAt: TimeInterval?
 
     init(
-        snapshotStore: any WorkoutSessionSnapshotStore = FileWorkoutSessionSnapshotStore(),
+        snapshotStore: (any WorkoutSessionSnapshotStore)? = nil,
         monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         wallClockNow: @escaping () -> Date = { Date() }
     ) {
-        self.snapshotStore = snapshotStore
+        self.snapshotStore = snapshotStore ?? FileWorkoutSessionSnapshotStore()
         self.monotonicNow = monotonicNow
         self.wallClockNow = wallClockNow
     }
