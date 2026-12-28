@@ -586,7 +586,7 @@ final class WorkoutSessionManager: ObservableObject {
         let allowed: [WorkoutSessionState: Set<WorkoutSessionState>] = [
             .idle: [.preparing, .paused, .finished, .failed],
             .preparing: [.running, .paused, .idle, .failed],
-            .running: [.paused, .finishing, .failed],
+            .running: [.paused, .finishing, .idle, .failed],
             .paused: [.resuming, .finishing, .idle, .failed],
             .resuming: [.running, .paused, .failed],
             .finishing: [.finished, .running, .paused, .failed],
