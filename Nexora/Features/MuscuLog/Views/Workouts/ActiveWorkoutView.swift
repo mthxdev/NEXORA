@@ -54,23 +54,22 @@ struct ActiveWorkoutView: View {
                         .bold()
                         .accessibilityIdentifier("workout.finish")
                     }
+                    ToolbarItem(placement: .principal) {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            Text("Temps actif \(WorkoutDurationFormatting.clock(workoutSessionManager.activeDurationSeconds))")
+                                .font(.caption.monospacedDigit())
+                                .accessibilityIdentifier("workout.activeDuration")
+                        }
+                    }
                     ToolbarItem(placement: .bottomBar) {
-                        HStack {
-                            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                Text("Temps actif \(WorkoutDurationFormatting.clock(workoutSessionManager.activeDurationSeconds))")
-                                    .font(.caption.monospacedDigit())
-                                    .accessibilityIdentifier("workout.activeDuration")
+                        if workoutSessionManager.state == .running || workoutSessionManager.state == .paused {
+                            Button(action: togglePauseResume) {
+                                Label(
+                                    workoutSessionManager.state == .paused ? "Reprendre" : "Pause",
+                                    systemImage: workoutSessionManager.state == .paused ? "play.fill" : "pause.fill"
+                                )
                             }
-                            Spacer(minLength: 8)
-                            if workoutSessionManager.state == .running || workoutSessionManager.state == .paused {
-                                Button(action: togglePauseResume) {
-                                    Label(
-                                        workoutSessionManager.state == .paused ? "Reprendre" : "Pause",
-                                        systemImage: workoutSessionManager.state == .paused ? "play.fill" : "pause.fill"
-                                    )
-                                }
-                                .accessibilityIdentifier("workout.pauseResume")
-                            }
+                            .accessibilityIdentifier("workout.pauseResume")
                         }
                     }
                 }
