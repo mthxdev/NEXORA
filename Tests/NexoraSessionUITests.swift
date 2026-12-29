@@ -17,7 +17,7 @@ final class NexoraSessionUITests: XCTestCase {
         let previousFinishedCount = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "Upper S1")
         ).count
-        app.buttons["Accueil"].tap()
+        app.segmentedControls.buttons["Accueil"].tap()
 
         let startButton = app.buttons.matching(
             NSPredicate(format: "label == %@", "Démarrer la séance")
