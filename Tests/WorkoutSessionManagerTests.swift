@@ -90,12 +90,12 @@ final class WorkoutSessionManagerTests: XCTestCase {
 
     private func makeManager(
         store: MemorySnapshotStore,
-        activeDurationStore: MemoryActiveDurationStore = MemoryActiveDurationStore(),
+        activeDurationStore: MemoryActiveDurationStore? = nil,
         clock: TestClock
     ) -> WorkoutSessionManager {
         WorkoutSessionManager(
             snapshotStore: store,
-            activeDurationStore: activeDurationStore,
+            activeDurationStore: activeDurationStore ?? MemoryActiveDurationStore(),
             monotonicNow: { clock.monotonic },
             wallClockNow: { clock.wall }
         )
