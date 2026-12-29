@@ -133,7 +133,7 @@ final class NexoraSessionUITests: XCTestCase {
     }
 
     private func replaceText(in field: XCUIElement, with value: String) {
-        field.tap()
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         let currentValue = field.value as? String ?? ""
         if !currentValue.isEmpty {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: currentValue.count))
