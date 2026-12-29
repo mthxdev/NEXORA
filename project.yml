@@ -67,6 +67,19 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.10"
 
+  NexoraUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests/NexoraSessionUITests.swift
+    dependencies:
+      - target: Nexora
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mathieu.musculog.ui-tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.10"
+
   NexoraTests:
     type: bundle.unit-test
     platform: iOS
@@ -90,8 +103,10 @@ schemes:
         Nexora: all
         NexoraIconTests: [test]
         NexoraTests: [test]
+        NexoraUITests: [test]
     test:
       config: Debug
       targets:
         - NexoraIconTests
         - NexoraTests
+        - NexoraUITests

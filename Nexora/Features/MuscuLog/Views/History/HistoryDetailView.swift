@@ -4,6 +4,9 @@ import SwiftData
 struct HistoryDetailView: View {
     let workout: CompletedWorkout
 
+    @State private var activeDurationSeconds: TimeInterval?
+    @State private var durationLoaded = false
+
     var body: some View {
         List {
             Section {
@@ -14,7 +17,14 @@ struct HistoryDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    Text("Durée")
+                    Text("Durée active")
+                    Spacer()
+                    Text(activeDurationSeconds.map(WorkoutDurationFormatting.summary) ?? (durationLoaded ? "Non enregistrée" : "…"))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("workout.history.activeDuration")
+                }
+                HStack {
+                    Text("Durée totale")
                     Spacer()
                     if let finishedAt = workout.finishedAt {
                         Text(formatDuration(from: workout.startedAt, to: finishedAt))
@@ -63,6 +73,14 @@ struct HistoryDetailView: View {
         }
         .navigationTitle(workout.workoutName)
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: workout.id) {
+            do {
+                activeDurationSeconds = try FileWorkoutActiveDurationStore.shared.duration(for: workout.id)
+            } catch {
+                activeDurationSeconds = nil
+            }
+            durationLoaded = true
+        }
     }
 
     private func formatDuration(from start: Date, to end: Date) -> String {

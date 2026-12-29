@@ -52,14 +52,24 @@ struct ActiveWorkoutView: View {
                             finishWorkout()
                         }
                         .bold()
+                        .accessibilityIdentifier("workout.finish")
                     }
                     ToolbarItem(placement: .bottomBar) {
-                        if workoutSessionManager.state == .running || workoutSessionManager.state == .paused {
-                            Button(action: togglePauseResume) {
-                                Label(
-                                    workoutSessionManager.state == .paused ? "Reprendre" : "Pause",
-                                    systemImage: workoutSessionManager.state == .paused ? "play.fill" : "pause.fill"
-                                )
+                        HStack {
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                Text("Temps actif \(WorkoutDurationFormatting.clock(workoutSessionManager.activeDurationSeconds))")
+                                    .font(.caption.monospacedDigit())
+                                    .accessibilityIdentifier("workout.activeDuration")
+                            }
+                            Spacer(minLength: 8)
+                            if workoutSessionManager.state == .running || workoutSessionManager.state == .paused {
+                                Button(action: togglePauseResume) {
+                                    Label(
+                                        workoutSessionManager.state == .paused ? "Reprendre" : "Pause",
+                                        systemImage: workoutSessionManager.state == .paused ? "play.fill" : "pause.fill"
+                                    )
+                                }
+                                .accessibilityIdentifier("workout.pauseResume")
                             }
                         }
                     }
@@ -179,6 +189,7 @@ struct ActiveWorkoutView: View {
                 showingAddExercise = true
             } label: {
                 Label("Ajouter un exercice", systemImage: "plus.square")
+                .accessibilityIdentifier("workout.addExercise")
             }
         } header: {
             HStack {

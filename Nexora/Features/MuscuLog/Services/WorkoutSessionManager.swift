@@ -138,6 +138,7 @@ final class WorkoutSessionManager: ObservableObject {
     @Published private(set) var lastError: String?
 
     private let snapshotStore: any WorkoutSessionSnapshotStore
+    private let activeDurationStore: any WorkoutActiveDurationStore
     private let monotonicNow: () -> TimeInterval
     private let wallClockNow: () -> Date
 
@@ -148,10 +149,12 @@ final class WorkoutSessionManager: ObservableObject {
 
     init(
         snapshotStore: (any WorkoutSessionSnapshotStore)? = nil,
+        activeDurationStore: (any WorkoutActiveDurationStore)? = nil,
         monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         wallClockNow: @escaping () -> Date = { Date() }
     ) {
         self.snapshotStore = snapshotStore ?? FileWorkoutSessionSnapshotStore()
+        self.activeDurationStore = activeDurationStore ?? FileWorkoutActiveDurationStore.shared
         self.monotonicNow = monotonicNow
         self.wallClockNow = wallClockNow
     }
@@ -191,7 +194,12 @@ final class WorkoutSessionManager: ObservableObject {
             if let snapshot,
                let workout = workouts.first(where: { $0.id == snapshot.workoutID }) {
                 if workout.finishedAt != nil {
-                    try? snapshotStore.remove()
+                    do {
+                        try activeDurationStore.save(snapshot.activeDurationSeconds, for: workout.id)
+                        try snapshotStore.remove()
+                    } catch {
+                        lastError = error.localizedDescription
+                    }
                     if let unfinished = mostRecentUnfinishedWorkout(in: workouts) {
                         restorePaused(unfinished, activeSeconds: 0, pausedSeconds: 0, persistSnapshot: true)
                     } else {
@@ -410,6 +418,7 @@ final class WorkoutSessionManager: ObservableObject {
         let previousFinishedAt = workout.finishedAt
         workout.finishedAt = wallClockNow()
         do {
+            try activeDurationStore.save(activeSeconds, for: workout.id)
             try context.save()
         } catch {
             context.rollback()

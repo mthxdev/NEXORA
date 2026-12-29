@@ -100,6 +100,7 @@ jobs:
             -parallel-testing-enabled NO \
             -only-testing:NexoraIconTests \
             -only-testing:NexoraTests \
+            -only-testing:NexoraUITests \
             -derivedDataPath build 2>&1 | tee tests.log
 
       - name: Capture iPhone 16 Pro viewport
@@ -184,11 +185,16 @@ jobs:
             --catalog Nexora/Resources/Assets.xcassets \
             --proof-dir icon-proof
 
+      - name: Calculate IPA SHA-256
+        run: shasum -a 256 Nexora.ipa | tee Nexora.ipa.sha256
+
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: Nexora-ipa
-          path: Nexora.ipa
+          path: |
+            Nexora.ipa
+            Nexora.ipa.sha256
           retention-days: 90
 
       - name: Upload icon verification proof

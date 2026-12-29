@@ -28,6 +28,7 @@ struct ActiveSetRowView: View {
 
             // Saisie du Poids
             TextField("kg", text: $weightString)
+                .accessibilityIdentifier("workout.set.weight.\(setID.uuidString)")
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.center)
                 .textFieldStyle(.roundedBorder)
@@ -45,6 +46,7 @@ struct ActiveSetRowView: View {
 
             // Saisie des Reps
             TextField("reps", text: $repsString)
+                .accessibilityIdentifier("workout.set.reps.\(setID.uuidString)")
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.center)
                 .textFieldStyle(.roundedBorder)

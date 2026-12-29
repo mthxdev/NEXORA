@@ -33,6 +33,23 @@ final class WorkoutSessionManagerTests: XCTestCase {
         func remove() throws { snapshot = nil }
     }
 
+    private final class MemoryActiveDurationStore: WorkoutActiveDurationStore {
+        var durations: [UUID: TimeInterval] = [:]
+        var failNextSave = false
+
+        func duration(for workoutID: UUID) throws -> TimeInterval? {
+            durations[workoutID]
+        }
+
+        func save(_ duration: TimeInterval, for workoutID: UUID) throws {
+            if failNextSave {
+                failNextSave = false
+                throw SnapshotStoreTestError.writeFailed
+            }
+            durations[workoutID] = duration
+        }
+    }
+
     private enum SnapshotStoreTestError: Error {
         case writeFailed
     }
@@ -73,10 +90,12 @@ final class WorkoutSessionManagerTests: XCTestCase {
 
     private func makeManager(
         store: MemorySnapshotStore,
+        activeDurationStore: MemoryActiveDurationStore = MemoryActiveDurationStore(),
         clock: TestClock
     ) -> WorkoutSessionManager {
         WorkoutSessionManager(
             snapshotStore: store,
+            activeDurationStore: activeDurationStore,
             monotonicNow: { clock.monotonic },
             wallClockNow: { clock.wall }
         )
@@ -142,6 +161,11 @@ final class WorkoutSessionManagerTests: XCTestCase {
         try manager.resume()
         clock.advance(7)
         XCTAssertEqual(manager.activeDurationSeconds, 12, accuracy: 0.001)
+        try manager.pause()
+        clock.advance(60)
+        try manager.resume()
+        clock.advance(3)
+        XCTAssertEqual(manager.activeDurationSeconds, 15, accuracy: 0.001)
         try manager.saveProgress(in: context)
 
         let set = try XCTUnwrap(workout.exercises.first?.sets.first)
@@ -178,8 +202,9 @@ final class WorkoutSessionManagerTests: XCTestCase {
         let context = container.mainContext
         let template = try makeTemplate(in: context)
         let store = MemorySnapshotStore()
+        let activeDurations = MemoryActiveDurationStore()
         let clock = TestClock()
-        let manager = makeManager(store: store, clock: clock)
+        let manager = makeManager(store: store, activeDurationStore: activeDurations, clock: clock)
         let workout = try manager.start(from: template, in: context)
         clock.advance(9)
 
@@ -189,6 +214,7 @@ final class WorkoutSessionManagerTests: XCTestCase {
         XCTAssertEqual(manager.state, .finished)
         XCTAssertNotNil(workout.finishedAt)
         XCTAssertEqual(manager.activeDurationSeconds, 9, accuracy: 0.001)
+        XCTAssertEqual(try activeDurations.duration(for: workout.id), 9)
         XCTAssertNil(store.snapshot)
         XCTAssertEqual(try context.fetch(FetchDescriptor<CompletedWorkout>()).count, 1)
     }
@@ -237,11 +263,13 @@ final class WorkoutSessionManagerTests: XCTestCase {
             savedAt: clock.wall
         )
 
-        let recovered = makeManager(store: store, clock: clock)
+        let activeDurations = MemoryActiveDurationStore()
+        let recovered = makeManager(store: store, activeDurationStore: activeDurations, clock: clock)
         recovered.recover(context: context)
 
         XCTAssertEqual(recovered.state, .finished)
         XCTAssertEqual(recovered.activeWorkout?.id, workout.id)
+        XCTAssertEqual(try activeDurations.duration(for: workout.id), 11)
         XCTAssertNil(store.snapshot)
         XCTAssertEqual(try context.fetch(FetchDescriptor<CompletedWorkout>()).count, 1)
     }
@@ -346,6 +374,59 @@ final class WorkoutSessionManagerTests: XCTestCase {
         XCTAssertEqual(manager.state, .running)
         XCTAssertNil(workout.finishedAt)
         XCTAssertEqual(try context.fetch(FetchDescriptor<CompletedWorkout>()).count, 1)
+    }
+
+    func testActiveDurationStoreFailureKeepsWorkoutOpenAndAllowsRetry() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let template = try makeTemplate(in: context)
+        let activeDurations = MemoryActiveDurationStore()
+        let manager = makeManager(
+            store: MemorySnapshotStore(),
+            activeDurationStore: activeDurations,
+            clock: TestClock()
+        )
+        let workout = try manager.start(from: template, in: context)
+        activeDurations.failNextSave = true
+
+        XCTAssertThrowsError(try manager.finish(in: context))
+        XCTAssertEqual(manager.state, .running)
+        XCTAssertNil(workout.finishedAt)
+
+        try manager.finish(in: context)
+        XCTAssertNotNil(workout.finishedAt)
+        XCTAssertNotNil(try activeDurations.duration(for: workout.id))
+    }
+
+    func testLegacyFinishedWorkoutDoesNotReceiveInventedActiveDuration() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let legacyWorkout = try insertFinishedWorkout(in: context)
+        let activeDurations = MemoryActiveDurationStore()
+        let manager = makeManager(
+            store: MemorySnapshotStore(),
+            activeDurationStore: activeDurations,
+            clock: TestClock()
+        )
+
+        manager.recover(context: context)
+
+        XCTAssertNil(try activeDurations.duration(for: legacyWorkout.id))
+        XCTAssertEqual(manager.state, .idle)
+    }
+
+    func testFileActiveDurationStoreRoundTrips() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileWorkoutActiveDurationStore(
+            fileURL: directory.appendingPathComponent("active-durations.json")
+        )
+        let workoutID = UUID()
+
+        try store.save(321.5, for: workoutID)
+
+        XCTAssertEqual(try store.duration(for: workoutID), 321.5)
     }
 
     func testSnapshotWriteFailureDoesNotPauseRunningSession() throws {
