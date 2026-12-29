@@ -61,17 +61,6 @@ struct ActiveWorkoutView: View {
                                 .accessibilityIdentifier("workout.activeDuration")
                         }
                     }
-                    ToolbarItem(placement: .bottomBar) {
-                        if workoutSessionManager.state == .running || workoutSessionManager.state == .paused {
-                            Button(action: togglePauseResume) {
-                                Label(
-                                    workoutSessionManager.state == .paused ? "Reprendre" : "Pause",
-                                    systemImage: workoutSessionManager.state == .paused ? "play.fill" : "pause.fill"
-                                )
-                            }
-                            .accessibilityIdentifier("workout.pauseResume")
-                        }
-                    }
                 }
             .alert("Impossible d’enregistrer la séance", isPresented: $showingFinishSaveError) {
                 Button("OK", role: .cancel) { }
@@ -152,6 +141,18 @@ struct ActiveWorkoutView: View {
     @ViewBuilder
     private func exercisesListView(_ workout: CompletedWorkout) -> some View {
         List {
+            if workoutSessionManager.state == .running || workoutSessionManager.state == .paused {
+                Section {
+                    Button(action: togglePauseResume) {
+                        Label(
+                            workoutSessionManager.state == .paused ? "Reprendre" : "Pause",
+                            systemImage: workoutSessionManager.state == .paused ? "play.fill" : "pause.fill"
+                        )
+                    }
+                    .accessibilityIdentifier("workout.pauseResume")
+                }
+            }
+
             ForEach(workout.exercises.sorted(by: { $0.displayOrder < $1.displayOrder }), id: \.id) { exercise in
                 exerciseSection(exercise)
             }
