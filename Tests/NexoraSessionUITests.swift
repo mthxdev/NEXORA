@@ -102,9 +102,9 @@ final class NexoraSessionUITests: XCTestCase {
         XCTAssertTrue(finishButton.waitForExistence(timeout: 5))
         finishButton.tap()
 
-        let historySegment = app.buttons["Historique"]
-        XCTAssertTrue(historySegment.waitForExistence(timeout: 10))
-        historySegment.tap()
+        let historyAfterFinish = app.buttons["Historique"]
+        XCTAssertTrue(historyAfterFinish.waitForExistence(timeout: 10))
+        historyAfterFinish.tap()
         let finishedWorkoutRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "Upper S1")
         )
