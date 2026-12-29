@@ -59,6 +59,10 @@ final class NexoraSessionUITests: XCTestCase {
         app.terminate()
         app.launch()
 
+        let relaunchedMuscuLogTab = app.buttons["MuscuLog"]
+        XCTAssertTrue(relaunchedMuscuLogTab.waitForExistence(timeout: 20))
+        relaunchedMuscuLogTab.tap()
+
         let resumeWorkout = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "Reprendre")
         ).firstMatch
