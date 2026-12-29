@@ -10,6 +10,15 @@ final class NexoraSessionUITests: XCTestCase {
         XCTAssertTrue(muscuLogTab.waitForExistence(timeout: 20))
         muscuLogTab.tap()
 
+        cancelPreviousUnfinishedWorkout(in: app)
+        let historySegment = app.buttons["Historique"]
+        XCTAssertTrue(historySegment.waitForExistence(timeout: 10))
+        historySegment.tap()
+        let previousFinishedCount = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@", "Upper S1")
+        ).count
+        app.buttons["Accueil"].tap()
+
         let startButton = app.buttons.matching(
             NSPredicate(format: "label == %@", "Démarrer la séance")
         ).firstMatch
@@ -39,15 +48,15 @@ final class NexoraSessionUITests: XCTestCase {
             NSPredicate(format: "identifier BEGINSWITH %@", "workout.set.weight.")
         ).firstMatch
         XCTAssertTrue(weightField.waitForExistence(timeout: 5))
-        weightField.tap()
-        weightField.typeText("42.5")
+        replaceText(in: weightField, with: "42.5")
+        let weightFieldIdentifier = weightField.identifier
 
         let repsField = app.textFields.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "workout.set.reps.")
         ).firstMatch
         XCTAssertTrue(repsField.waitForExistence(timeout: 5))
-        repsField.tap()
-        repsField.typeText("8")
+        replaceText(in: repsField, with: "8")
+        let repsFieldIdentifier = repsField.identifier
 
         app.staticTexts["CI Integration Pull"].tap()
         let pauseResumeButton = app.buttons["workout.pauseResume"]
@@ -75,14 +84,11 @@ final class NexoraSessionUITests: XCTestCase {
         XCTAssertEqual(activeDuration.label, pausedDurationText)
         XCTAssertTrue(app.staticTexts["CI Integration Pull"].waitForExistence(timeout: 10))
 
-        let recoveredWeightField = app.textFields.matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "workout.set.weight.")
-        ).firstMatch
+        let recoveredWeightField = app.textFields[weightFieldIdentifier]
         XCTAssertTrue(recoveredWeightField.waitForExistence(timeout: 5))
         XCTAssertEqual(recoveredWeightField.value as? String, "42.5")
-        let recoveredRepsField = app.textFields.matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "workout.set.reps.")
-        ).firstMatch
+        let recoveredRepsField = app.textFields[repsFieldIdentifier]
+        XCTAssertTrue(recoveredRepsField.waitForExistence(timeout: 5))
         XCTAssertEqual(recoveredRepsField.value as? String, "8")
 
         resumedPauseButton.tap()
@@ -102,12 +108,36 @@ final class NexoraSessionUITests: XCTestCase {
         let finishedWorkoutRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "Upper S1")
         )
-        XCTAssertEqual(finishedWorkoutRow.count, 1)
+        XCTAssertEqual(finishedWorkoutRow.count, previousFinishedCount + 1)
         finishedWorkoutRow.firstMatch.tap()
 
         let historyDuration = app.staticTexts["workout.history.activeDuration"]
         XCTAssertTrue(historyDuration.waitForExistence(timeout: 10))
         XCTAssertNotEqual(historyDuration.label, "Non enregistrée")
         XCTAssertTrue(app.staticTexts["Durée totale"].waitForExistence(timeout: 5))
+    }
+
+    private func cancelPreviousUnfinishedWorkout(in app: XCUIApplication) {
+        let resumeWorkout = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@", "Reprendre")
+        ).firstMatch
+        guard resumeWorkout.waitForExistence(timeout: 3) else { return }
+
+        resumeWorkout.tap()
+        let cancelButton = app.buttons["Annuler"]
+        XCTAssertTrue(cancelButton.waitForExistence(timeout: 10))
+        cancelButton.tap()
+        let deleteButton = app.alerts["Annuler la séance ?"].buttons["Supprimer et quitter"]
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
+        deleteButton.tap()
+    }
+
+    private func replaceText(in field: XCUIElement, with value: String) {
+        field.tap()
+        let currentValue = field.value as? String ?? ""
+        if !currentValue.isEmpty {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: currentValue.count))
+        }
+        field.typeText(value)
     }
 }
