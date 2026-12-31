@@ -101,6 +101,8 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
         second.id = secondID
         source.mainContext.insert(first)
         source.mainContext.insert(second)
+        try BackupIdentityRegistry.shared.registerNativeMetadata(for: first, in: source.mainContext)
+        try BackupIdentityRegistry.shared.registerNativeMetadata(for: second, in: source.mainContext)
         try source.mainContext.save()
         try store.save(125, for: firstID)
 
