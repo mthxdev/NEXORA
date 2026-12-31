@@ -1687,7 +1687,6 @@ final class BackupManager {
             identityRecords: identitySnapshot
         )
         let data = try Self.encoder.encode(recoverySnapshot)
-        let url = try Self.documentsURL(fileName: Self.preRestoreSnapshotFileName)
         try data.write(to: url, options: .atomic)
         _ = try Self.decodeRecoverySnapshot(from: Data(contentsOf: url))
         return url
@@ -1727,9 +1726,9 @@ final class BackupManager {
             )
         }
 
-        // Keep one persistence boundary. SwiftData documents that
-        // transaction() performs one save after the closure, but it does not
-        // constitute a durable application-level transaction guarantee.
+        // SwiftData and the sidecar remain separate persistence systems. Replace
+        // the sidecar once inside the SwiftData transaction; the prepared
+        // recovery journal, not cross-store atomicity, coordinates crash repair.
         try context.transaction {
             try deleteAllData(context: context, persist: false)
             try insert(
@@ -1747,16 +1746,16 @@ final class BackupManager {
             guard report.isValid else {
                 throw BackupIdentityRegistryError.inconsistent(report.issues.count)
             }
+            try replaceActiveDurations(from: verified.backup)
         }
         try applySettings(verified.backup.settings)
     }
 
     /// Remplace les données par le contenu de la sauvegarde.
     ///
-    /// Séquence : snapshot en mémoire → snapshot sur disque → effacement →
-    /// insertion → enregistrement. Si l'enregistrement échoue, le snapshot
-    /// sur disque est utilisé en dernier recours si le snapshot en mémoire
-    /// est également inutilisable (par exemple après un crash interne).
+    /// Séquence : journal préparé → remplacement SwiftData et sidecar →
+    /// journal validé → nettoyage. Les stockages ne sont pas atomiques ensemble;
+    /// le journal conserve l'ancien état jusqu'à confirmation du nouvel état.
     @MainActor
     @discardableResult
     func restore(from backup: NexoraBackup, context: ModelContext) throws -> RestoreReport {
@@ -1772,7 +1771,10 @@ final class BackupManager {
         context: ModelContext,
         afterApplying: (() throws -> Void)?,
         fallbackURLOverride: URL? = nil,
-        preRestoreSnapshotURLOverride: URL? = nil
+        preRestoreSnapshotURLOverride: URL? = nil,
+        afterJournalPrepared: (() throws -> Void)? = nil,
+        afterSidecarWriteBeforeSwiftDataCommit: (() throws -> Void)? = nil,
+        beforeJournalRemoval: (() throws -> Void)? = nil
     ) throws -> RestoreReport {
         // Refuser un graphe invalide avant de créer le snapshot, de supprimer
         // des objets SwiftData ou d'écrire un réglage utilisateur.
@@ -1824,6 +1826,7 @@ final class BackupManager {
         } catch {
             throw BackupError.saveFailed("snapshot de sécurité sur disque impossible (\(error.localizedDescription))")
         }
+        try afterJournalPrepared?()
 
         // 4. Opération de restauration.
         var rollbackCause: Error?
@@ -1840,12 +1843,16 @@ final class BackupManager {
                 guard report.isValid else {
                     throw BackupIdentityRegistryError.inconsistent(report.issues.count)
                 }
+                try replaceActiveDurations(from: backup)
+                try afterSidecarWriteBeforeSwiftDataCommit?()
             }
             try applySettings(backup.settings)
-            // Inject only after transaction() has completed its save and
-            // replacement preferences are applied. Recovery must restore both.
+            // Inject only after SwiftData and the sidecar have both persisted.
             try afterApplying?()
         } catch {
+            if error is BackupRestoreInterruptionForTesting {
+                throw error
+            }
             // Discard any unsaved inserts/deletes left by a failed transaction
             // before rebuilding the old graph from its verified snapshot.
             context.rollback()
@@ -1890,25 +1897,16 @@ final class BackupManager {
             try committedData.write(to: fallbackURL, options: .atomic)
             _ = try Self.decodeRecoveryJournal(from: Data(contentsOf: fallbackURL))
         } catch {
-            let journalError = error
-            context.rollback()
-            do {
-                try applyRecoverySnapshot(fallbackSnapshot, context: context)
-            } catch {
-                do {
-                    let diskData = try Data(contentsOf: fallbackURL)
-                    let diskJournal = try Self.decodeRecoveryJournal(from: diskData)
-                    try applyRecoverySnapshot(diskJournal.snapshot, context: context)
-                } catch {
-                    throw BackupError.saveFailed(
-                        "journal de récupération impossible à finaliser et données antérieures non récupérées (\(journalError.localizedDescription))"
-                    )
-                }
-            }
+            // SwiftData and the sidecar already hold the requested state. Do
+            // not roll them back while a committed journal might be durable:
+            // a prepared journal safely restores the old state on next launch,
+            // while a committed one preserves the target state. Keep either
+            // valid journal phase and report that recovery is still required.
             throw BackupError.saveFailed(
-                "journal de récupération impossible à finaliser ; données antérieures récupérées (\(journalError.localizedDescription))"
+                "journal de récupération non confirmé ; le journal est conservé pour reprise (\(error.localizedDescription))"
             )
         }
+        try beforeJournalRemoval?()
         try? FileManager.default.removeItem(at: fallbackURL)
 
         // A recovered interruption is still a failed restore; never report
@@ -1954,6 +1952,14 @@ final class BackupManager {
 enum BackupRecoveryResult: Equatable {
     case absent
     case recovered
+}
+
+/// Deterministic interruption points used by recovery integration tests.
+enum BackupRestoreInterruptionForTesting: Error {
+    case afterPreparedJournal
+    case afterSidecarWriteBeforeSwiftDataCommit
+    case afterAppliedState
+    case beforeJournalRemoval
 }
 
     /// Tente de récupérer les données après un crash pendant une restauration.

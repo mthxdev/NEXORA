@@ -52,6 +52,13 @@ final class WorkoutSessionManagerTests: XCTestCase {
                 durations.removeValue(forKey: workoutID)
             }
         }
+        func replaceAll(_ replacement: [UUID: TimeInterval]) throws {
+            if failNextSave {
+                failNextSave = false
+                throw SnapshotStoreTestError.writeFailed
+            }
+            durations = replacement
+        }
     }
 
     private enum SnapshotStoreTestError: Error {

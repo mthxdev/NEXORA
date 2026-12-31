@@ -117,7 +117,6 @@ extension BackupManager {
             let key = "completedWorkout|\(workout.id.uuidString.lowercased())"
             try BackupIdentityRegistry.shared.registerRestored(workout, hadExplicitUUID: bw.id != nil, isSyntheticUUID: provenance.syntheticIdentityKeys.contains(key), isUnclassifiedUUID: provenance.unclassifiedIdentityKeys.contains(key), sourceVersion: sourceVersion, derivationKeyHash: provenance.derivationKeyHashes[key], in: context)
             context.insert(workout)
-            try activeDurationStore.save(bw.activeDurationSeconds, for: workout.id)
 
             for be in bw.exercises {
                 let exercise = CompletedExercise(exerciseName: be.exerciseName, displayOrder: be.displayOrder)
@@ -137,6 +136,19 @@ extension BackupManager {
                 }
             }
         }
+    }
+
+    func replaceActiveDurations(from backup: NexoraBackup) throws {
+        var durations: [UUID: TimeInterval] = [:]
+        for workout in backup.workouts {
+            guard let workoutID = workout.id else {
+                throw BackupError.missingRequiredField("UUID de workout")
+            }
+            if let duration = workout.activeDurationSeconds {
+                durations[workoutID] = duration
+            }
+        }
+        try activeDurationStore.replaceAll(durations)
     }
 
     private func insertFavorites(_ favorites: [BackupFavorite], sourceVersion: Int, provenance: BackupRestoreProvenance, into context: ModelContext) throws {

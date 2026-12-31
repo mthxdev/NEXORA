@@ -4,6 +4,24 @@ import Foundation
 protocol WorkoutActiveDurationStore: AnyObject {
     func duration(for workoutID: UUID) throws -> TimeInterval?
     func save(_ duration: TimeInterval?, for workoutID: UUID) throws
+    func replaceAll(_ durations: [UUID: TimeInterval]) throws
+}
+
+@MainActor
+protocol WorkoutActiveDurationFileAccess: AnyObject {
+    func read(from url: URL) throws -> Data
+    func replaceAtomically(at url: URL, with data: Data) throws
+}
+
+@MainActor
+final class LocalWorkoutActiveDurationFileAccess: WorkoutActiveDurationFileAccess {
+    func read(from url: URL) throws -> Data {
+        try Data(contentsOf: url)
+    }
+
+    func replaceAtomically(at url: URL, with data: Data) throws {
+        try data.write(to: url, options: .atomic)
+    }
 }
 
 @MainActor
@@ -11,6 +29,7 @@ final class FileWorkoutActiveDurationStore: WorkoutActiveDurationStore {
     static let shared = FileWorkoutActiveDurationStore()
 
     let fileURL: URL
+    private let fileAccess: any WorkoutActiveDurationFileAccess
 
     init(
         fileURL: URL = FileManager.default.urls(
@@ -18,9 +37,11 @@ final class FileWorkoutActiveDurationStore: WorkoutActiveDurationStore {
             in: .userDomainMask
         )[0]
             .appendingPathComponent("Nexora", isDirectory: true)
-            .appendingPathComponent("workout-active-durations.json", isDirectory: false)
+            .appendingPathComponent("workout-active-durations.json", isDirectory: false),
+        fileAccess: (any WorkoutActiveDurationFileAccess)? = nil
     ) {
         self.fileURL = fileURL
+        self.fileAccess = fileAccess ?? LocalWorkoutActiveDurationFileAccess()
     }
 
     func duration(for workoutID: UUID) throws -> TimeInterval? {
@@ -38,18 +59,31 @@ final class FileWorkoutActiveDurationStore: WorkoutActiveDurationStore {
         } else {
             durations.removeValue(forKey: workoutID.uuidString)
         }
+        try writeDurations(durations)
+    }
+
+    func replaceAll(_ durations: [UUID: TimeInterval]) throws {
+        guard durations.values.allSatisfy({ $0.isFinite && $0 >= 0 }) else {
+            throw WorkoutActiveDurationStoreError.invalidDuration
+        }
+        try writeDurations(
+            Dictionary(uniqueKeysWithValues: durations.map { ($0.key.uuidString, $0.value) })
+        )
+    }
+
+    private func writeDurations(_ durations: [String: TimeInterval]) throws {
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(durations).write(to: fileURL, options: .atomic)
+        try fileAccess.replaceAtomically(at: fileURL, with: encoder.encode(durations))
     }
 
     private func loadDurations() throws -> [String: TimeInterval] {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return [:] }
-        let data = try Data(contentsOf: fileURL)
+        let data = try fileAccess.read(from: fileURL)
         let durations = try JSONDecoder().decode([String: TimeInterval].self, from: data)
         guard durations.allSatisfy({
             UUID(uuidString: $0.key) != nil && $0.value.isFinite && $0.value >= 0

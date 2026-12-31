@@ -5,14 +5,57 @@ import XCTest
 
 @MainActor
 final class WorkoutActiveDurationStoreTests: XCTestCase {
-    private func makeStore(in directory: URL) throws -> FileWorkoutActiveDurationStore {
+    private enum FileAccessFailure: Error {
+        case injectedRead
+        case injectedAtomicReplace
+    }
+
+    private final class FaultInjectingFileAccess: WorkoutActiveDurationFileAccess {
+        var failNextReads = 0
+        private(set) var replacementAttempts = 0
+        private var failedReplacementAttempts: Set<Int> = []
+
+        func failNextReplacements(_ count: Int) {
+            failedReplacementAttempts.formUnion(
+                (replacementAttempts + 1)...(replacementAttempts + count)
+            )
+        }
+
+        func read(from url: URL) throws -> Data {
+            if failNextReads > 0 {
+                failNextReads -= 1
+                throw FileAccessFailure.injectedRead
+            }
+            return try Data(contentsOf: url)
+        }
+
+        func replaceAtomically(at url: URL, with data: Data) throws {
+            replacementAttempts += 1
+            if failedReplacementAttempts.remove(replacementAttempts) != nil {
+                throw FileAccessFailure.injectedAtomicReplace
+            }
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    private func makeStore(
+        in directory: URL,
+        fileAccess: (any WorkoutActiveDurationFileAccess)? = nil
+    ) throws -> FileWorkoutActiveDurationStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return FileWorkoutActiveDurationStore(
-            fileURL: directory.appendingPathComponent("workout-active-durations.json")
+            fileURL: directory.appendingPathComponent("workout-active-durations.json"),
+            fileAccess: fileAccess
         )
     }
 
-    private func makeContainer() throws -> ModelContainer {
+    private func readJournal(at url: URL) throws -> BackupRecoveryJournal {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(BackupRecoveryJournal.self, from: Data(contentsOf: url))
+    }
+
+    private func makeContainer(at storeURL: URL? = nil) throws -> ModelContainer {
         let schema = Schema([
             Program.self,
             WorkoutTemplate.self,
@@ -29,7 +72,12 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
             FavoriteRecipe.self,
             BackupIdentityRecord.self
         ])
-        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let configuration: ModelConfiguration
+        if let storeURL {
+            configuration = ModelConfiguration(schema: schema, url: storeURL)
+        } else {
+            configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        }
         return try ModelContainer(for: schema, configurations: [configuration])
     }
 
@@ -74,6 +122,263 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.duration(for: UUID()))
         XCTAssertThrowsError(try store.save(15, for: UUID()))
         XCTAssertEqual(try Data(contentsOf: store.fileURL), original)
+    }
+
+    func testInjectedReadAndAtomicReplaceFailuresPreserveLastValidData() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let access = FaultInjectingFileAccess()
+        let store = try makeStore(in: directory, fileAccess: access)
+        let workoutID = UUID()
+        try store.save(30, for: workoutID)
+
+        access.failNextReads = 1
+        XCTAssertThrowsError(try store.duration(for: workoutID))
+        access.failNextReplacements(1)
+        XCTAssertThrowsError(try store.save(45, for: workoutID))
+        XCTAssertEqual(try store.duration(for: workoutID), 30)
+    }
+
+    func testFailedRestoreAndRollbackKeepJournalUntilNextLaunchRecovery() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sourceStore = try makeStore(in: directory.appendingPathComponent("source"))
+        let sourceManager = BackupManager(activeDurationStore: sourceStore)
+        let source = try makeContainer()
+        let firstID = UUID()
+        let secondID = UUID()
+        let first = CompletedWorkout(programName: "P", workoutName: "W1")
+        first.id = firstID
+        let second = CompletedWorkout(programName: "P", workoutName: "W2")
+        second.id = secondID
+        source.mainContext.insert(first)
+        source.mainContext.insert(second)
+        try BackupIdentityRegistry.shared.registerNativeMetadata(for: first, in: source.mainContext)
+        try BackupIdentityRegistry.shared.registerNativeMetadata(for: second, in: source.mainContext)
+        try source.mainContext.save()
+        try sourceStore.save(125, for: firstID)
+        try sourceStore.save(55, for: secondID)
+        let backup = try sourceManager.makeBackup(context: source.mainContext)
+
+        let destinationURL = directory.appendingPathComponent("destination.sqlite")
+        var destinationContainer: ModelContainer? = try makeContainer(at: destinationURL)
+        let access = FaultInjectingFileAccess()
+        let destinationStore = try makeStore(
+            in: directory.appendingPathComponent("destination-sidecar"),
+            fileAccess: access
+        )
+        let manager = BackupManager(activeDurationStore: destinationStore)
+        let journalURL = directory.appendingPathComponent("restore-journal.json")
+        access.failNextReplacements(3)
+
+        XCTAssertThrowsError(
+            try manager.restore(
+                from: backup,
+                context: try XCTUnwrap(destinationContainer).mainContext,
+                afterApplying: nil,
+                fallbackURLOverride: journalURL,
+                preRestoreSnapshotURLOverride: directory.appendingPathComponent("pre-restore.json")
+            )
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
+        XCTAssertEqual(try readJournal(at: journalURL).phase, .prepared)
+        XCTAssertTrue(try XCTUnwrap(destinationContainer).mainContext.fetch(FetchDescriptor<CompletedWorkout>()).isEmpty)
+
+        destinationContainer = try makeContainer(at: destinationURL)
+        let reopenedStore = try makeStore(
+            in: directory.appendingPathComponent("destination-sidecar"),
+            fileAccess: access
+        )
+        let reopenedManager = BackupManager(activeDurationStore: reopenedStore)
+        XCTAssertThrowsError(
+            try reopenedManager.recoverFromFallback(
+                context: try XCTUnwrap(destinationContainer).mainContext,
+                journalURL: journalURL,
+                afterApplying: { throw BackupRestoreInterruptionForTesting.afterAppliedState }
+            )
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
+        XCTAssertEqual(try readJournal(at: journalURL).phase, .prepared)
+
+        destinationContainer = try makeContainer(at: destinationURL)
+        let recoveredStore = try makeStore(
+            in: directory.appendingPathComponent("destination-sidecar"),
+            fileAccess: access
+        )
+        let recoveryManager = BackupManager(activeDurationStore: recoveredStore)
+        XCTAssertEqual(
+            try recoveryManager.recoverFromFallback(context: try XCTUnwrap(destinationContainer).mainContext, journalURL: journalURL),
+            .recovered
+        )
+        XCTAssertTrue(try XCTUnwrap(destinationContainer).mainContext.fetch(FetchDescriptor<CompletedWorkout>()).isEmpty)
+        XCTAssertNil(try recoveredStore.duration(for: firstID))
+        XCTAssertNil(try recoveredStore.duration(for: secondID))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journalURL.path))
+        XCTAssertEqual(
+            try recoveryManager.recoverFromFallback(context: try XCTUnwrap(destinationContainer).mainContext, journalURL: journalURL),
+            .absent
+        )
+    }
+
+    func testInterruptionAfterSidecarWriteRecoversOldStateAndCommittedJournalKeepsTarget() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sourceStore = try makeStore(in: directory.appendingPathComponent("source"))
+        let sourceManager = BackupManager(activeDurationStore: sourceStore)
+        let source = try makeContainer()
+        let workoutID = UUID()
+        let workout = CompletedWorkout(programName: "P", workoutName: "Target")
+        workout.id = workoutID
+        source.mainContext.insert(workout)
+        try BackupIdentityRegistry.shared.registerNativeMetadata(for: workout, in: source.mainContext)
+        try source.mainContext.save()
+        try sourceStore.save(91, for: workoutID)
+        let backup = try sourceManager.makeBackup(context: source.mainContext)
+
+        let databaseURL = directory.appendingPathComponent("interruptions.sqlite")
+        var container: ModelContainer? = try makeContainer(at: databaseURL)
+        let access = FaultInjectingFileAccess()
+        let sidecarDirectory = directory.appendingPathComponent("target-sidecar")
+        let store = try makeStore(in: sidecarDirectory, fileAccess: access)
+        let manager = BackupManager(activeDurationStore: store)
+        let journalURL = directory.appendingPathComponent("interruptions-journal.json")
+        let fallbackURL = journalURL
+
+        XCTAssertThrowsError(
+            try manager.restore(
+                from: backup,
+                context: try XCTUnwrap(container).mainContext,
+                afterApplying: nil,
+                fallbackURLOverride: fallbackURL,
+                preRestoreSnapshotURLOverride: directory.appendingPathComponent("before-sidecar.json"),
+                afterSidecarWriteBeforeSwiftDataCommit: {
+                    XCTAssertEqual(try store.duration(for: workoutID), 91)
+                    throw BackupRestoreInterruptionForTesting.afterSidecarWriteBeforeSwiftDataCommit
+                }
+            )
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
+        container = nil
+        container = try makeContainer(at: databaseURL)
+        let sidecarInterruptedManager = BackupManager(
+            activeDurationStore: try makeStore(in: sidecarDirectory, fileAccess: access)
+        )
+        XCTAssertEqual(
+            try sidecarInterruptedManager.recoverFromFallback(
+                context: try XCTUnwrap(container).mainContext,
+                journalURL: journalURL
+            ),
+            .recovered
+        )
+        XCTAssertTrue(try XCTUnwrap(container).mainContext.fetch(FetchDescriptor<CompletedWorkout>()).isEmpty)
+        XCTAssertNil(try sidecarInterruptedManager.activeDurationStore.duration(for: workoutID))
+
+        XCTAssertThrowsError(
+            try manager.restore(
+                from: backup,
+                context: try XCTUnwrap(container).mainContext,
+                afterApplying: {
+                    XCTAssertEqual(
+                        try XCTUnwrap(container).mainContext.fetchCount(FetchDescriptor<CompletedWorkout>()),
+                        1
+                    )
+                    XCTAssertEqual(try store.duration(for: workoutID), 91)
+                    throw BackupRestoreInterruptionForTesting.afterAppliedState
+                },
+                fallbackURLOverride: fallbackURL,
+                preRestoreSnapshotURLOverride: directory.appendingPathComponent("before-target.json")
+            )
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
+        container = nil
+
+        container = try makeContainer(at: databaseURL)
+        let afterApplyManager = BackupManager(
+            activeDurationStore: try makeStore(in: sidecarDirectory, fileAccess: access)
+        )
+        XCTAssertEqual(
+            try afterApplyManager.recoverFromFallback(context: try XCTUnwrap(container).mainContext, journalURL: journalURL),
+            .recovered
+        )
+        XCTAssertTrue(try XCTUnwrap(container).mainContext.fetch(FetchDescriptor<CompletedWorkout>()).isEmpty)
+        XCTAssertNil(try afterApplyManager.activeDurationStore.duration(for: workoutID))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journalURL.path))
+
+        XCTAssertThrowsError(
+            try afterApplyManager.restore(
+                from: backup,
+                context: try XCTUnwrap(container).mainContext,
+                afterApplying: nil,
+                fallbackURLOverride: fallbackURL,
+                preRestoreSnapshotURLOverride: directory.appendingPathComponent("before-committed.json"),
+                beforeJournalRemoval: {
+                    throw BackupRestoreInterruptionForTesting.beforeJournalRemoval
+                }
+            )
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
+        XCTAssertEqual(try readJournal(at: journalURL).phase, .committed)
+        container = nil
+        container = try makeContainer(at: databaseURL)
+        let committedManager = BackupManager(
+            activeDurationStore: try makeStore(in: sidecarDirectory, fileAccess: access)
+        )
+        XCTAssertEqual(
+            try committedManager.recoverFromFallback(context: try XCTUnwrap(container).mainContext, journalURL: journalURL),
+            .recovered
+        )
+        XCTAssertEqual(try XCTUnwrap(container).mainContext.fetch(FetchDescriptor<CompletedWorkout>()).map(\.id), [workoutID])
+        XCTAssertEqual(try committedManager.activeDurationStore.duration(for: workoutID), 91)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journalURL.path))
+    }
+
+    func testInterruptionImmediatelyAfterJournalPreparationLeavesRecoverableJournal() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sourceStore = try makeStore(in: directory.appendingPathComponent("source"))
+        let sourceManager = BackupManager(activeDurationStore: sourceStore)
+        let source = try makeContainer()
+        let workoutID = UUID()
+        let workout = CompletedWorkout(programName: "P", workoutName: "Target")
+        workout.id = workoutID
+        source.mainContext.insert(workout)
+        try BackupIdentityRegistry.shared.registerNativeMetadata(for: workout, in: source.mainContext)
+        try source.mainContext.save()
+        try sourceStore.save(77, for: workoutID)
+        let backup = try sourceManager.makeBackup(context: source.mainContext)
+
+        let destinationURL = directory.appendingPathComponent("prepared.sqlite")
+        var container: ModelContainer? = try makeContainer(at: destinationURL)
+        let sidecarDirectory = directory.appendingPathComponent("prepared-sidecar")
+        let store = try makeStore(in: sidecarDirectory)
+        let manager = BackupManager(activeDurationStore: store)
+        let journalURL = directory.appendingPathComponent("prepared-journal.json")
+        XCTAssertThrowsError(
+            try manager.restore(
+                from: backup,
+                context: try XCTUnwrap(container).mainContext,
+                afterApplying: nil,
+                fallbackURLOverride: journalURL,
+                preRestoreSnapshotURLOverride: directory.appendingPathComponent("prepared-snapshot.json"),
+                afterJournalPrepared: {
+                    throw BackupRestoreInterruptionForTesting.afterPreparedJournal
+                }
+            )
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
+        XCTAssertEqual(try readJournal(at: journalURL).phase, .prepared)
+        XCTAssertTrue(try XCTUnwrap(container).mainContext.fetch(FetchDescriptor<CompletedWorkout>()).isEmpty)
+        container = nil
+
+        container = try makeContainer(at: destinationURL)
+        let recoveryManager = BackupManager(activeDurationStore: try makeStore(in: sidecarDirectory))
+        XCTAssertEqual(
+            try recoveryManager.recoverFromFallback(context: try XCTUnwrap(container).mainContext, journalURL: journalURL),
+            .recovered
+        )
+        XCTAssertTrue(try XCTUnwrap(container).mainContext.fetch(FetchDescriptor<CompletedWorkout>()).isEmpty)
+        XCTAssertNil(try recoveryManager.activeDurationStore.duration(for: workoutID))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journalURL.path))
     }
 
     func testInvalidDurationDoesNotChangeExistingData() throws {
