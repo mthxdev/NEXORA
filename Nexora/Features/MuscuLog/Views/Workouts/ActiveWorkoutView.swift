@@ -8,6 +8,7 @@ struct ActiveWorkoutView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var workoutSessionManager: WorkoutSessionManager
+    @EnvironmentObject private var healthKitWorkoutCoordinator: HealthKitWorkoutCoordinator
 
     let workoutTemplate: WorkoutTemplate
     let existingWorkout: CompletedWorkout?
@@ -153,6 +154,15 @@ struct ActiveWorkoutView: View {
                 }
             }
 
+            if let message = healthKitWorkoutCoordinator.message(for: workout.id) {
+                Section {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("workout.healthKitStatus")
+                }
+            }
+
             ForEach(workout.exercises.sorted(by: { $0.displayOrder < $1.displayOrder }), id: \.id) { exercise in
                 exerciseSection(exercise)
             }
@@ -215,10 +225,16 @@ struct ActiveWorkoutView: View {
     private func startWorkout() {
         MainActor.assumeIsolated {
             do {
+                let workout: CompletedWorkout
                 if let existingWorkout {
-                    _ = try workoutSessionManager.adopt(existingWorkout, in: modelContext)
+                    workout = try workoutSessionManager.adopt(existingWorkout, in: modelContext)
                 } else {
-                    _ = try workoutSessionManager.start(from: workoutTemplate, in: modelContext)
+                    workout = try workoutSessionManager.start(from: workoutTemplate, in: modelContext)
+                }
+                if workoutSessionManager.state == .running {
+                    Task { await healthKitWorkoutCoordinator.startIfNeeded(for: workout.id) }
+                } else {
+                    Task { await healthKitWorkoutCoordinator.refreshState(for: workout.id) }
                 }
             } catch {
                 BackupIdentityRegistry.shared.report(error)
@@ -230,11 +246,14 @@ struct ActiveWorkoutView: View {
 
     private func togglePauseResume() {
         MainActor.assumeIsolated {
+            guard let workoutID = completedWorkout?.id else { return }
             do {
                 if workoutSessionManager.state == .paused {
                     try workoutSessionManager.resume()
+                    Task { await healthKitWorkoutCoordinator.resumeOrStart(for: workoutID) }
                 } else {
                     try workoutSessionManager.pause()
+                    Task { await healthKitWorkoutCoordinator.pause(for: workoutID) }
                 }
             } catch {
                 sessionErrorMessage = error.localizedDescription
@@ -382,6 +401,7 @@ struct ActiveWorkoutView: View {
 
     private func finishWorkout() {
         MainActor.assumeIsolated {
+            let workoutID = completedWorkout?.id
             do {
                 try workoutSessionManager.finish(in: modelContext)
             } catch {
@@ -390,6 +410,9 @@ struct ActiveWorkoutView: View {
                 return
             }
 
+            if let workoutID {
+                Task { await healthKitWorkoutCoordinator.finish(for: workoutID) }
+            }
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
             dismiss()
@@ -404,6 +427,7 @@ struct ActiveWorkoutView: View {
 
     private func cancelWorkout() {
         MainActor.assumeIsolated {
+            let workoutID = completedWorkout?.id
             do {
                 try workoutSessionManager.cancel(in: modelContext)
             } catch {
@@ -411,6 +435,9 @@ struct ActiveWorkoutView: View {
                 sessionErrorMessage = error.localizedDescription
                 showingSessionError = true
                 return
+            }
+            if let workoutID {
+                Task { await healthKitWorkoutCoordinator.cancel(for: workoutID) }
             }
             dismiss()
         }

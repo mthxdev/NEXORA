@@ -2,6 +2,8 @@ import SwiftUI
 import SwiftData
 
 struct HistoryDetailView: View {
+    @EnvironmentObject private var healthKitWorkoutCoordinator: HealthKitWorkoutCoordinator
+
     let workout: CompletedWorkout
 
     @State private var activeDurationSeconds: TimeInterval?
@@ -33,6 +35,16 @@ struct HistoryDetailView: View {
                         Text("En cours / Non terminée")
                             .foregroundStyle(.secondary)
                     }
+                }
+                if let healthKitMessage = healthKitWorkoutCoordinator.message(for: workout.id) {
+                    HStack {
+                        Text("Apple Santé")
+                        Spacer()
+                        Text(healthKitMessage)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    .accessibilityIdentifier("workout.history.healthKitStatus")
                 }
             }
 
@@ -74,6 +86,7 @@ struct HistoryDetailView: View {
         .navigationTitle(workout.workoutName)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: workout.id) {
+            await healthKitWorkoutCoordinator.refreshState(for: workout.id)
             do {
                 activeDurationSeconds = try FileWorkoutActiveDurationStore.shared.duration(for: workout.id)
             } catch {

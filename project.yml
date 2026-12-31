@@ -31,9 +31,16 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
+        NSHealthShareUsageDescription: "Nexora consulte uniquement les entraînements qu’elle a enregistrés pour rétablir leur association avec MuscuLog."
+        NSHealthUpdateUsageDescription: "Nexora enregistre dans Santé les entraînements MuscuLog de type musculation traditionnelle."
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+    entitlements:
+      path: BuildSupport/Nexora.entitlements
+      properties:
+        com.apple.developer.healthkit: true
     frameworks:
+      - System: HealthKit
       - System: UserNotifications
     settings:
       base:
@@ -89,6 +96,7 @@ targets:
       - Tests/AppNavigationTests.swift
       - Tests/WorkoutSessionManagerTests.swift
       - Tests/WorkoutActiveDurationStoreTests.swift
+      - Tests/HealthKitWorkoutCoordinatorTests.swift
     dependencies:
       - target: Nexora
     settings:

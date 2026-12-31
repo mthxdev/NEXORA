@@ -38,6 +38,26 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Verify HealthKit capability
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+
+          entitlements_path = Path("BuildSupport/Nexora.entitlements")
+          entitlements = plistlib.loads(entitlements_path.read_bytes())
+          assert entitlements.get("com.apple.developer.healthkit") is True, "HealthKit entitlement is missing"
+          info = plistlib.loads(Path("BuildSupport/Nexora-Info.plist").read_bytes())
+          assert info.get("NSHealthShareUsageDescription"), "HealthKit read-purpose text is missing"
+          assert info.get("NSHealthUpdateUsageDescription"), "HealthKit write-purpose text is missing"
+          required = info.get("UIRequiredDeviceCapabilities", [])
+          assert "healthkit" not in required, "HealthKit must remain optional for local MuscuLog"
+          project = Path("Nexora.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+          assert "CODE_SIGN_ENTITLEMENTS = BuildSupport/Nexora.entitlements;" in project
+          assert "HealthKit.framework" in project, "HealthKit framework is not linked"
+          print("Verified HealthKit entitlement, framework, privacy text, and optional-device behavior")
+          PY
+
       - name: Verify XcodeGen Info.plist
         run: |
           python3 - <<'PY'
@@ -48,6 +68,8 @@ jobs:
           info = plistlib.loads(path.read_bytes())
           assert info.get("UILaunchScreen") == {}, "Generated Info.plist is missing UILaunchScreen"
           assert info.get("UIBackgroundModes") == ["audio"], "Generated Info.plist lost background audio"
+          assert info.get("NSHealthShareUsageDescription"), "Generated Info.plist is missing the HealthKit read purpose"
+          assert info.get("NSHealthUpdateUsageDescription"), "Generated Info.plist is missing the HealthKit write purpose"
           assert info.get("UIFileSharingEnabled") is True, "Generated Info.plist lost Files sharing"
           assert info.get("LSSupportsOpeningDocumentsInPlace") is True, "Generated Info.plist lost document access"
           assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], "Generated Info.plist changed iPhone orientation"
@@ -168,6 +190,8 @@ jobs:
               info = plistlib.loads(archive.read("Payload/Nexora.app/Info.plist"))
           assert info.get("UILaunchScreen") == {}, "IPA is missing UILaunchScreen"
           assert info.get("UIBackgroundModes") == ["audio"], "IPA lost background audio"
+          assert info.get("NSHealthShareUsageDescription"), "IPA lost the HealthKit read purpose"
+          assert info.get("NSHealthUpdateUsageDescription"), "IPA lost the HealthKit write purpose"
           assert info.get("UIFileSharingEnabled") is True, "IPA lost Files sharing"
           assert info.get("LSSupportsOpeningDocumentsInPlace") is True, "IPA lost document access"
           assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], "IPA changed iPhone orientation"
