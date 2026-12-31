@@ -85,6 +85,7 @@ targets:
     platform: iOS
     sources:
       - Tests/BackupIdentityRegistryTests.swift
+      - Tests/BackupManagerTests.swift
       - Tests/ChillSessionTimelineTests.swift
       - Tests/AppNavigationTests.swift
       - Tests/WorkoutSessionManagerTests.swift
