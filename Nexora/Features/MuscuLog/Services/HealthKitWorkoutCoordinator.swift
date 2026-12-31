@@ -7,7 +7,6 @@ private let healthKitLocalWorkoutIDMetadataKey = "com.mathieu.musculog.completed
 @MainActor
 protocol HealthKitWorkoutClient: AnyObject {
     var isHealthDataAvailable: Bool { get }
-    var onFailure: (@MainActor (String) -> Void)? { get set }
     func requestWorkoutAuthorization() async throws -> Bool
     func startWorkout(localWorkoutID: UUID) async throws
     func pauseWorkout() throws
@@ -159,7 +158,7 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
     private let client: any HealthKitWorkoutClient
     private let linkStore: any HealthKitWorkoutLinkStore
     private var activeLocalWorkoutID: UUID?
-    private var activeSessionPhase: HealthKitWorkoutLinkPhase?
+    private var activeHealthKitPhase: HealthKitWorkoutLinkPhase?
     private var startTask: Task<Void, Never>?
     private var finishTasks: [UUID: Task<Void, Never>] = [:]
     private var pauseWhenStartCompletes = false
@@ -168,13 +167,8 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
         client: (any HealthKitWorkoutClient)? = nil,
         linkStore: (any HealthKitWorkoutLinkStore)? = nil
     ) {
-        let resolvedClient = client ?? SystemHealthKitWorkoutClient()
-        self.client = resolvedClient
+        self.client = client ?? SystemHealthKitWorkoutClient()
         self.linkStore = linkStore ?? FileHealthKitWorkoutLinkStore.shared
-        resolvedClient.onFailure = { [weak self] message in
-            guard let self, let localWorkoutID = self.activeLocalWorkoutID else { return }
-            self.workoutStates[localWorkoutID] = .failed(message)
-        }
     }
 
     func state(for localWorkoutID: UUID) -> HealthKitWorkoutUIState? {
@@ -211,10 +205,10 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
             await startTask.value
         }
         guard activeLocalWorkoutID == localWorkoutID,
-              activeSessionPhase == .running else { return }
+              activeHealthKitPhase == .running else { return }
         do {
             try client.pauseWorkout()
-            activeSessionPhase = .paused
+            activeHealthKitPhase = .paused
             try updateLink(localWorkoutID, phase: .paused)
             workoutStates[localWorkoutID] = .paused
         } catch {
@@ -231,14 +225,14 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
             return
         }
 
-        if activeLocalWorkoutID == localWorkoutID, activeSessionPhase == .running {
+        if activeLocalWorkoutID == localWorkoutID, activeHealthKitPhase == .running {
             workoutStates[localWorkoutID] = .running
             return
         }
-        if activeLocalWorkoutID == localWorkoutID, activeSessionPhase == .paused {
+        if activeLocalWorkoutID == localWorkoutID, activeHealthKitPhase == .paused {
             do {
                 try client.resumeWorkout()
-                activeSessionPhase = .running
+                activeHealthKitPhase = .running
                 try updateLink(localWorkoutID, phase: .running)
                 workoutStates[localWorkoutID] = .running
             } catch {
@@ -285,7 +279,7 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
             if activeLocalWorkoutID == localWorkoutID {
                 client.discardWorkout()
                 activeLocalWorkoutID = nil
-                activeSessionPhase = nil
+                activeHealthKitPhase = nil
             }
             workoutStates[localWorkoutID] = .failed(error.localizedDescription)
             return
@@ -294,7 +288,7 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
             if activeLocalWorkoutID == localWorkoutID {
                 client.discardWorkout()
                 activeLocalWorkoutID = nil
-                activeSessionPhase = nil
+                activeHealthKitPhase = nil
                 workoutStates[localWorkoutID] = .failed("l’association locale est absente")
             }
             return
@@ -304,7 +298,7 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
             return
         }
         guard activeLocalWorkoutID == localWorkoutID,
-              activeSessionPhase == .running || activeSessionPhase == .paused else {
+              activeHealthKitPhase == .running || activeHealthKitPhase == .paused else {
             await reconcile(link)
             return
         }
@@ -315,7 +309,7 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
         } catch {
             client.discardWorkout()
             activeLocalWorkoutID = nil
-            activeSessionPhase = nil
+            activeHealthKitPhase = nil
             workoutStates[localWorkoutID] = .failed(error.localizedDescription)
             return
         }
@@ -324,10 +318,10 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
         do {
             healthKitWorkoutID = try await client.finishWorkout()
             activeLocalWorkoutID = nil
-            activeSessionPhase = nil
+            activeHealthKitPhase = nil
         } catch {
             activeLocalWorkoutID = nil
-            activeSessionPhase = nil
+            activeHealthKitPhase = nil
             // `.finishing` is durable. A retry searches the metadata marker and never
             // calls finishWorkout again when the prior HealthKit save is uncertain.
             workoutStates[localWorkoutID] = .failed(error.localizedDescription)
@@ -352,7 +346,7 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
         if activeLocalWorkoutID == localWorkoutID {
             client.discardWorkout()
             activeLocalWorkoutID = nil
-            activeSessionPhase = nil
+            activeHealthKitPhase = nil
             do {
                 try linkStore.remove(localWorkoutID: localWorkoutID)
                 workoutStates[localWorkoutID] = nil
@@ -453,13 +447,13 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
             workoutStates[localWorkoutID] = .starting
             try await client.startWorkout(localWorkoutID: localWorkoutID)
             activeLocalWorkoutID = localWorkoutID
-            activeSessionPhase = .running
+            activeHealthKitPhase = .running
             do {
                 try updateLink(localWorkoutID, phase: .running)
             } catch {
                 client.discardWorkout()
                 activeLocalWorkoutID = nil
-                activeSessionPhase = nil
+                activeHealthKitPhase = nil
                 throw error
             }
             workoutStates[localWorkoutID] = .running
@@ -467,7 +461,7 @@ final class HealthKitWorkoutCoordinator: ObservableObject {
                 pauseWhenStartCompletes = false
                 do {
                     try client.pauseWorkout()
-                    activeSessionPhase = .paused
+                    activeHealthKitPhase = .paused
                     try updateLink(localWorkoutID, phase: .paused)
                     workoutStates[localWorkoutID] = .paused
                 } catch {
@@ -559,15 +553,11 @@ enum HealthKitWorkoutCoordinatorError: Error, LocalizedError {
 }
 
 @MainActor
-final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWorkoutSessionDelegate {
-    var onFailure: (@MainActor (String) -> Void)?
-
+final class SystemHealthKitWorkoutClient: HealthKitWorkoutClient {
     private let healthStore = HKHealthStore()
-    private var session: HKWorkoutSession?
     private var builder: HKWorkoutBuilder?
+    private var builderPhase: HealthKitWorkoutLinkPhase?
     private var pendingWorkoutEvents: [HKWorkoutEvent] = []
-    private var stopContinuation: CheckedContinuation<Void, Error>?
-    private var coordinatorEndedSessions: Set<ObjectIdentifier> = []
 
     var isHealthDataAvailable: Bool {
         HKHealthStore.isHealthDataAvailable()
@@ -577,12 +567,11 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
         // Read access is limited to workout samples so a `.finishing` local-ID metadata
         // marker can be reconciled after a crash. No metric quantity type is requested.
         let workoutType = HKObjectType.workoutType()
-        let requestCompleted = try await healthStore.requestAuthorization(
+        try await healthStore.requestAuthorization(
             toShare: [workoutType],
             read: [workoutType]
         )
-        return requestCompleted
-            && healthStore.authorizationStatus(for: workoutType) == .sharingAuthorized
+        return healthStore.authorizationStatus(for: workoutType) == .sharingAuthorized
     }
 
     func startWorkout(localWorkoutID: UUID) async throws {
@@ -590,42 +579,36 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
         configuration.activityType = .traditionalStrengthTraining
         configuration.locationType = .unknown
 
-        let workoutSession = try HKWorkoutSession(healthStore: healthStore, configuration: configuration)
         let workoutBuilder = HKWorkoutBuilder(
             healthStore: healthStore,
             configuration: configuration,
             device: nil
         )
-        // The session-associated live builder is iOS 26+; the standalone builder below
-        // supports our iOS 17 floor, with pause/resume events recorded explicitly.
-        // No live data source means no HR or calories are collected or estimated.
-        workoutSession.delegate = self
+        // Xcode 16.4's iOS SDK marks the iPhone HKWorkoutSession/live-builder constructor
+        // unavailable. Use the iOS 17+ standalone builder and record pause/resume events.
+        // No live data source means no heart rate or calories are collected or estimated.
         try await workoutBuilder.addMetadata([
             healthKitLocalWorkoutIDMetadataKey: localWorkoutID.uuidString
         ])
-        session = workoutSession
-        builder = workoutBuilder
         pendingWorkoutEvents = []
-        let startedAt = Date()
-        workoutSession.startActivity(with: startedAt)
         do {
-            try await workoutBuilder.beginCollection(at: startedAt)
+            try await workoutBuilder.beginCollection(at: Date())
+            builder = workoutBuilder
+            builderPhase = .running
         } catch {
-            coordinatorEndedSessions.insert(ObjectIdentifier(workoutSession))
-            workoutSession.end()
             workoutBuilder.discardWorkout()
-            session = nil
             builder = nil
+            builderPhase = nil
             throw error
         }
     }
 
     func pauseWorkout() throws {
-        guard let session, session.state == .running else {
-            throw HealthKitWorkoutClientError.noRunningSession
+        guard builder != nil, builderPhase == .running else {
+            throw HealthKitWorkoutClientError.noRunningWorkout
         }
         let pausedAt = Date()
-        session.pause()
+        builderPhase = .paused
         pendingWorkoutEvents.append(
             HKWorkoutEvent(
                 type: .pause,
@@ -636,11 +619,11 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
     }
 
     func resumeWorkout() throws {
-        guard let session, session.state == .paused else {
-            throw HealthKitWorkoutClientError.noPausedSession
+        guard builder != nil, builderPhase == .paused else {
+            throw HealthKitWorkoutClientError.noPausedWorkout
         }
         let resumedAt = Date()
-        session.resume()
+        builderPhase = .running
         pendingWorkoutEvents.append(
             HKWorkoutEvent(
                 type: .resume,
@@ -651,42 +634,36 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
     }
 
     func finishWorkout() async throws -> UUID {
-        guard let session, let builder else {
-            throw HealthKitWorkoutClientError.noActiveSession
+        guard let builder, builderPhase == .running || builderPhase == .paused else {
+            throw HealthKitWorkoutClientError.noActiveWorkout
         }
         let endedAt = Date()
-        try await waitForStoppedSession(session, endedAt: endedAt)
-        if !pendingWorkoutEvents.isEmpty {
-            try await builder.addWorkoutEvents(pendingWorkoutEvents)
-        }
-        try await builder.endCollection(at: endedAt)
-        guard let workout = try await builder.finishWorkout() else {
-            coordinatorEndedSessions.insert(ObjectIdentifier(session))
-            session.end()
-            self.session = nil
+        do {
+            if !pendingWorkoutEvents.isEmpty {
+                try await builder.addWorkoutEvents(pendingWorkoutEvents)
+            }
+            try await builder.endCollection(at: endedAt)
+            guard let workout = try await builder.finishWorkout() else {
+                throw HealthKitWorkoutClientError.missingFinishedWorkout
+            }
             self.builder = nil
+            builderPhase = nil
             pendingWorkoutEvents = []
-            throw HealthKitWorkoutClientError.missingFinishedWorkout
+            return workout.uuid
+        } catch {
+            // The coordinator keeps its durable `.finishing` marker for query-based recovery.
+            self.builder = nil
+            builderPhase = nil
+            pendingWorkoutEvents = []
+            throw error
         }
-        coordinatorEndedSessions.insert(ObjectIdentifier(session))
-        session.end()
-        self.session = nil
-        self.builder = nil
-        pendingWorkoutEvents = []
-        return workout.uuid
     }
 
     func discardWorkout() {
         builder?.discardWorkout()
-        if let session {
-            coordinatorEndedSessions.insert(ObjectIdentifier(session))
-            session.end()
-        }
-        session = nil
         builder = nil
+        builderPhase = nil
         pendingWorkoutEvents = []
-        stopContinuation?.resume(throwing: HealthKitWorkoutClientError.cancelled)
-        stopContinuation = nil
     }
 
     func workoutIDs(localWorkoutID: UUID) async throws -> [UUID] {
@@ -713,77 +690,24 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
         }
     }
 
-    nonisolated func workoutSession(
-        _ workoutSession: HKWorkoutSession,
-        didChangeTo toState: HKWorkoutSessionState,
-        from fromState: HKWorkoutSessionState,
-        date: Date
-    ) {
-        let sessionID = ObjectIdentifier(workoutSession)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            if toState == .stopped {
-                guard let continuation = self.stopContinuation else { return }
-                self.stopContinuation = nil
-                continuation.resume()
-            } else if toState == .ended {
-                let endedByCoordinator = self.coordinatorEndedSessions.remove(sessionID) != nil
-                if !endedByCoordinator {
-                    self.onFailure?("L’entraînement HealthKit a été interrompu de l’extérieur.")
-                }
-            }
-        }
-    }
-
-    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
-        let message = error.localizedDescription
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.onFailure?(message)
-            guard let continuation = self.stopContinuation else { return }
-            self.stopContinuation = nil
-            continuation.resume(throwing: HealthKitWorkoutClientError.sessionFailed(message))
-        }
-    }
-
-    private func waitForStoppedSession(_ workoutSession: HKWorkoutSession, endedAt: Date) async throws {
-        if workoutSession.state == .stopped { return }
-        guard workoutSession.state == .running || workoutSession.state == .paused else {
-            throw HealthKitWorkoutClientError.noActiveSession
-        }
-        try await withCheckedThrowingContinuation { continuation in
-            stopContinuation = continuation
-            workoutSession.stopActivity(with: endedAt)
-            if workoutSession.state == .stopped {
-                stopContinuation = nil
-                continuation.resume()
-            }
-        }
-    }
 }
 
 enum HealthKitWorkoutClientError: Error, LocalizedError {
-    case noRunningSession
-    case noPausedSession
-    case noActiveSession
+    case noRunningWorkout
+    case noPausedWorkout
+    case noActiveWorkout
     case missingFinishedWorkout
-    case cancelled
-    case sessionFailed(String)
 
     var errorDescription: String? {
         switch self {
-        case .noRunningSession:
+        case .noRunningWorkout:
             return "La séance Apple Santé n’est pas en cours."
-        case .noPausedSession:
+        case .noPausedWorkout:
             return "La séance Apple Santé n’est pas en pause."
-        case .noActiveSession:
+        case .noActiveWorkout:
             return "La séance Apple Santé active est introuvable."
         case .missingFinishedWorkout:
             return "Apple Santé n’a renvoyé aucun entraînement finalisé."
-        case .cancelled:
-            return "Finalisation Apple Santé annulée."
-        case .sessionFailed(let message):
-            return "La session Apple Santé a échoué : \(message)"
         }
     }
 }

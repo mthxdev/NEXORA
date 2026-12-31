@@ -32,12 +32,12 @@ final class HealthKitWorkoutCoordinatorTests: XCTestCase {
 
     private final class FakeHealthKitWorkoutClient: HealthKitWorkoutClient {
         var isHealthDataAvailable = true
-        var onFailure: (@MainActor (String) -> Void)?
         var authorizationGranted = true
         var failStart = false
         var failPause = false
         var failResume = false
         var failFinishAfterSaving = false
+        var failQuery = false
         var matches: [UUID: [UUID]]
 
         private(set) var authorizationRequests = 0
@@ -92,12 +92,10 @@ final class HealthKitWorkoutCoordinatorTests: XCTestCase {
 
         func workoutIDs(localWorkoutID: UUID) async throws -> [UUID] {
             queryCount += 1
+            if failQuery { throw TestError.injectedQuery }
             return matches[localWorkoutID] ?? []
         }
 
-        func reportFailure(_ message: String) {
-            onFailure?(message)
-        }
     }
 
     private final class LocalSessionSnapshotStore: WorkoutSessionSnapshotStore {
@@ -134,6 +132,7 @@ final class HealthKitWorkoutCoordinatorTests: XCTestCase {
         case injectedPause
         case injectedResume
         case finishResultUncertain
+        case injectedQuery
         case noCurrentWorkout
     }
 
@@ -275,18 +274,22 @@ final class HealthKitWorkoutCoordinatorTests: XCTestCase {
         XCTAssertNotNil(failingCoordinator.state(for: failingID))
     }
 
-    func testHealthKitFailuresRemainSeparateFromLocalLifecycleAndCanReportSessionError() async throws {
+    func testStartPauseAndResumeFailuresKeepTheDurableLinkUnresolved() async throws {
         let client = FakeHealthKitWorkoutClient()
         let links = MemoryLinkStore()
         let coordinator = HealthKitWorkoutCoordinator(client: client, linkStore: links)
-        let localWorkoutID = UUID()
+        let failedStartID = UUID()
 
         client.failStart = true
-        await coordinator.startIfNeeded(for: localWorkoutID)
-        XCTAssertNotNil(coordinator.state(for: localWorkoutID))
-        XCTAssertNil(try links.link(for: localWorkoutID))
+        await coordinator.startIfNeeded(for: failedStartID)
+        guard case .some(.failed(_)) = coordinator.state(for: failedStartID) else {
+            XCTFail("HealthKit start failure should remain visible")
+            return
+        }
+        XCTAssertEqual(try links.link(for: failedStartID)?.phase, .starting)
 
         client.failStart = false
+        let localWorkoutID = UUID()
         await coordinator.startIfNeeded(for: localWorkoutID)
         client.failPause = true
         await coordinator.pause(for: localWorkoutID)
@@ -298,8 +301,6 @@ final class HealthKitWorkoutCoordinatorTests: XCTestCase {
         client.failResume = true
         await coordinator.resumeOrStart(for: localWorkoutID)
         XCTAssertEqual(try links.link(for: localWorkoutID)?.phase, .paused)
-        client.reportFailure("session interrompue")
-        XCTAssertEqual(coordinator.state(for: localWorkoutID), .failed("session interrompue"))
     }
 
     func testUncertainFinishIsRecoveredByMetadataWithoutFinishingTwice() async throws {
@@ -329,6 +330,36 @@ final class HealthKitWorkoutCoordinatorTests: XCTestCase {
         XCTAssertEqual(try reopenedStore.link(for: localWorkoutID)?.healthKitWorkoutID, savedWorkoutID)
         await reopenedCoordinator.finish(for: localWorkoutID)
         XCTAssertEqual(reopenedClient.finishCount, 0)
+    }
+
+    func testRecoveryReadFailureKeepsTheFinishingMarkerForRetry() async throws {
+        let localWorkoutID = UUID()
+        let healthKitWorkoutID = UUID()
+        let links = MemoryLinkStore()
+        try links.save(
+            HealthKitWorkoutLink(
+                localWorkoutID: localWorkoutID,
+                phase: .finishing
+            )
+        )
+        let client = FakeHealthKitWorkoutClient(
+            matches: [localWorkoutID: [healthKitWorkoutID]]
+        )
+        client.failQuery = true
+        let coordinator = HealthKitWorkoutCoordinator(client: client, linkStore: links)
+
+        await coordinator.recoverPendingWorkouts()
+        guard case .some(.failed(_)) = coordinator.state(for: localWorkoutID) else {
+            XCTFail("Recovery read failures should remain visible")
+            return
+        }
+        XCTAssertEqual(try links.link(for: localWorkoutID)?.phase, .finishing)
+
+        client.failQuery = false
+        await coordinator.recoverPendingWorkouts()
+        XCTAssertEqual(coordinator.state(for: localWorkoutID), .saved)
+        XCTAssertEqual(try links.link(for: localWorkoutID)?.healthKitWorkoutID, healthKitWorkoutID)
+        XCTAssertEqual(client.finishCount, 0)
     }
 
     func testDuplicateHealthKitSamplesAreNotLinkedArbitrarily() async throws {
