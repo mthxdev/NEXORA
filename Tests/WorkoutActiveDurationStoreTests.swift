@@ -13,9 +13,8 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
     }
 
     private func makeContainer() throws -> ModelContainer {
-        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
-        return try ModelContainer(
-            for: Program.self,
+        let schema = Schema([
+            Program.self,
             WorkoutTemplate.self,
             ExerciseTemplate.self,
             CompletedWorkout.self,
@@ -28,8 +27,10 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
             ProjectEntry.self,
             LearningEntry.self,
             FavoriteRecipe.self,
-            configurations: configuration
-        )
+            BackupIdentityRecord.self
+        ])
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        return try ModelContainer(for: schema, configurations: [configuration])
     }
 
     func testIndependentDurationsPersistAcrossStoreInstances() throws {
