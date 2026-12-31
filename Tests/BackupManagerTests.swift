@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 import Testing
-// @testable import Nexora - not a module, types are internal
+@testable import Nexora
 
 @Suite("BackupManager Tests")
 struct BackupManagerTests {
