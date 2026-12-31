@@ -96,7 +96,7 @@ final class BackupManager {
     }
 
     @MainActor
-    private var activeDurationStore: any WorkoutActiveDurationStore {
+    var activeDurationStore: any WorkoutActiveDurationStore {
         injectedActiveDurationStore ?? FileWorkoutActiveDurationStore.shared
     }
 
@@ -2142,7 +2142,6 @@ enum BackupRecoveryResult: Equatable {
     ) -> BackupWorkout {
         BackupWorkout(
             id: workout.id,
-            activeDurationSeconds: activeDuration,
             date: workout.date,
             startedAt: workout.startedAt,
             finishedAt: workout.finishedAt,
@@ -2157,7 +2156,8 @@ enum BackupRecoveryResult: Equatable {
                         BackupSet(id: $0.id, weight: $0.weight, reps: $0.reps, setNumber: $0.setNumber)
                     }
                 )
-            }
+            },
+            activeDurationSeconds: activeDuration
         )
     }
 

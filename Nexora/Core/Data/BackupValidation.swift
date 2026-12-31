@@ -178,13 +178,13 @@ extension BackupManager {
             }
             return BackupWorkout(
                 id: workoutID,
-                activeDurationSeconds: workout.activeDurationSeconds,
                 date: workout.date,
                 startedAt: workout.startedAt,
                 finishedAt: workout.finishedAt,
                 programName: workout.programName,
                 workoutName: workout.workoutName,
-                exercises: exercises
+                exercises: exercises,
+                activeDurationSeconds: workout.activeDurationSeconds
             )
         }
 
