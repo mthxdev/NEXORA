@@ -560,7 +560,12 @@ final class SystemHealthKitWorkoutClient: HealthKitWorkoutClient {
     private var pendingWorkoutEvents: [HKWorkoutEvent] = []
 
     var isHealthDataAvailable: Bool {
-        HKHealthStore.isHealthDataAvailable()
+        #if targetEnvironment(simulator)
+        // Keep UI automation independent of simulated HealthKit authorization UI and stores.
+        return false
+        #else
+        return HKHealthStore.isHealthDataAvailable()
+        #endif
     }
 
     func requestWorkoutAuthorization() async throws -> Bool {
