@@ -564,7 +564,8 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
 
     private let healthStore = HKHealthStore()
     private var session: HKWorkoutSession?
-    private var builder: HKLiveWorkoutBuilder?
+    private var builder: HKWorkoutBuilder?
+    private var pendingWorkoutEvents: [HKWorkoutEvent] = []
     private var stopContinuation: CheckedContinuation<Void, Error>?
     private var coordinatorEndedSessions: Set<ObjectIdentifier> = []
 
@@ -590,14 +591,21 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
         configuration.locationType = .unknown
 
         let workoutSession = try HKWorkoutSession(healthStore: healthStore, configuration: configuration)
-        let workoutBuilder = workoutSession.associatedWorkoutBuilder()
-        // No live data source: this writes the workout and its timeline, not HR or calories.
+        let workoutBuilder = HKWorkoutBuilder(
+            healthStore: healthStore,
+            configuration: configuration,
+            device: nil
+        )
+        // The session-associated live builder is iOS 26+; the standalone builder below
+        // supports our iOS 17 floor, with pause/resume events recorded explicitly.
+        // No live data source means no HR or calories are collected or estimated.
         workoutSession.delegate = self
         try await workoutBuilder.addMetadata([
             healthKitLocalWorkoutIDMetadataKey: localWorkoutID.uuidString
         ])
         session = workoutSession
         builder = workoutBuilder
+        pendingWorkoutEvents = []
         let startedAt = Date()
         workoutSession.startActivity(with: startedAt)
         do {
@@ -616,14 +624,30 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
         guard let session, session.state == .running else {
             throw HealthKitWorkoutClientError.noRunningSession
         }
+        let pausedAt = Date()
         session.pause()
+        pendingWorkoutEvents.append(
+            HKWorkoutEvent(
+                type: .pause,
+                dateInterval: DateInterval(start: pausedAt, duration: 0),
+                metadata: nil
+            )
+        )
     }
 
     func resumeWorkout() throws {
         guard let session, session.state == .paused else {
             throw HealthKitWorkoutClientError.noPausedSession
         }
+        let resumedAt = Date()
         session.resume()
+        pendingWorkoutEvents.append(
+            HKWorkoutEvent(
+                type: .resume,
+                dateInterval: DateInterval(start: resumedAt, duration: 0),
+                metadata: nil
+            )
+        )
     }
 
     func finishWorkout() async throws -> UUID {
@@ -632,18 +656,23 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
         }
         let endedAt = Date()
         try await waitForStoppedSession(session, endedAt: endedAt)
+        if !pendingWorkoutEvents.isEmpty {
+            try await builder.addWorkoutEvents(pendingWorkoutEvents)
+        }
         try await builder.endCollection(at: endedAt)
         guard let workout = try await builder.finishWorkout() else {
             coordinatorEndedSessions.insert(ObjectIdentifier(session))
             session.end()
             self.session = nil
             self.builder = nil
+            pendingWorkoutEvents = []
             throw HealthKitWorkoutClientError.missingFinishedWorkout
         }
         coordinatorEndedSessions.insert(ObjectIdentifier(session))
         session.end()
         self.session = nil
         self.builder = nil
+        pendingWorkoutEvents = []
         return workout.uuid
     }
 
@@ -655,6 +684,7 @@ final class SystemHealthKitWorkoutClient: NSObject, HealthKitWorkoutClient, HKWo
         }
         session = nil
         builder = nil
+        pendingWorkoutEvents = []
         stopContinuation?.resume(throwing: HealthKitWorkoutClientError.cancelled)
         stopContinuation = nil
     }
