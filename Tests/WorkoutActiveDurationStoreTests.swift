@@ -194,7 +194,7 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
             try reopenedManager.recoverFromFallback(
                 context: try XCTUnwrap(destinationContainer).mainContext,
                 journalURL: journalURL,
-                afterApplying: { throw BackupRestoreInterruptionForTesting.afterAppliedState }
+                afterApplying: { throw BackupManager.BackupRestoreInterruptionForTesting.afterAppliedState }
             )
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: journalURL.path))
@@ -253,7 +253,7 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
                 preRestoreSnapshotURLOverride: directory.appendingPathComponent("before-sidecar.json"),
                 afterSidecarWriteBeforeSwiftDataCommit: {
                     XCTAssertEqual(try store.duration(for: workoutID), 91)
-                    throw BackupRestoreInterruptionForTesting.afterSidecarWriteBeforeSwiftDataCommit
+                    throw BackupManager.BackupRestoreInterruptionForTesting.afterSidecarWriteBeforeSwiftDataCommit
                 }
             )
         )
@@ -283,7 +283,7 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
                         1
                     )
                     XCTAssertEqual(try store.duration(for: workoutID), 91)
-                    throw BackupRestoreInterruptionForTesting.afterAppliedState
+                    throw BackupManager.BackupRestoreInterruptionForTesting.afterAppliedState
                 },
                 fallbackURLOverride: fallbackURL,
                 preRestoreSnapshotURLOverride: directory.appendingPathComponent("before-target.json")
@@ -312,7 +312,7 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
                 fallbackURLOverride: fallbackURL,
                 preRestoreSnapshotURLOverride: directory.appendingPathComponent("before-committed.json"),
                 beforeJournalRemoval: {
-                    throw BackupRestoreInterruptionForTesting.beforeJournalRemoval
+                    throw BackupManager.BackupRestoreInterruptionForTesting.beforeJournalRemoval
                 }
             )
         )
@@ -361,7 +361,7 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
                 fallbackURLOverride: journalURL,
                 preRestoreSnapshotURLOverride: directory.appendingPathComponent("prepared-snapshot.json"),
                 afterJournalPrepared: {
-                    throw BackupRestoreInterruptionForTesting.afterPreparedJournal
+                    throw BackupManager.BackupRestoreInterruptionForTesting.afterPreparedJournal
                 }
             )
         )
