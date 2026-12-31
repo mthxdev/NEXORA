@@ -39,9 +39,9 @@ targets:
       path: BuildSupport/Nexora.entitlements
       properties:
         com.apple.developer.healthkit: true
-    frameworks:
-      - System: HealthKit
-      - System: UserNotifications
+    dependencies:
+      - sdk: HealthKit.framework
+      - sdk: UserNotifications.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mathieu.musculog
