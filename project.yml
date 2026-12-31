@@ -88,6 +88,7 @@ targets:
       - Tests/ChillSessionTimelineTests.swift
       - Tests/AppNavigationTests.swift
       - Tests/WorkoutSessionManagerTests.swift
+      - Tests/WorkoutActiveDurationStoreTests.swift
     dependencies:
       - target: Nexora
     settings:

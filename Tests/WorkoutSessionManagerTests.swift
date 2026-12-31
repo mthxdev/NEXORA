@@ -41,12 +41,16 @@ final class WorkoutSessionManagerTests: XCTestCase {
             durations[workoutID]
         }
 
-        func save(_ duration: TimeInterval, for workoutID: UUID) throws {
+        func save(_ duration: TimeInterval?, for workoutID: UUID) throws {
             if failNextSave {
                 failNextSave = false
                 throw SnapshotStoreTestError.writeFailed
             }
-            durations[workoutID] = duration
+            if let duration {
+                durations[workoutID] = duration
+            } else {
+                durations.removeValue(forKey: workoutID)
+            }
         }
     }
 

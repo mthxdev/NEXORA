@@ -172,8 +172,13 @@ extension BackupManager {
                     sets: sets
                 )
             }
+            if let activeDuration = workout.activeDurationSeconds,
+               (!activeDuration.isFinite || activeDuration < 0) {
+                throw BackupError.invalidValue("durée active de workout")
+            }
             return BackupWorkout(
                 id: workoutID,
+                activeDurationSeconds: workout.activeDurationSeconds,
                 date: workout.date,
                 startedAt: workout.startedAt,
                 finishedAt: workout.finishedAt,

@@ -89,6 +89,17 @@ enum BackupError: LocalizedError {
 final class BackupManager {
     static let shared = BackupManager()
 
+    private let injectedActiveDurationStore: (any WorkoutActiveDurationStore)?
+
+    init(activeDurationStore: (any WorkoutActiveDurationStore)? = nil) {
+        self.injectedActiveDurationStore = activeDurationStore
+    }
+
+    @MainActor
+    private var activeDurationStore: any WorkoutActiveDurationStore {
+        injectedActiveDurationStore ?? FileWorkoutActiveDurationStore.shared
+    }
+
     /// Nom du fichier écrit dans le dossier Documents.
     static let backupFileName = "Nexora_Sauvegarde.json"
 
@@ -758,7 +769,12 @@ final class BackupManager {
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
             appBuild: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0",
             programs: programs.map(Self.backupProgram(from:)),
-            workouts: workouts.map(Self.backupWorkout(from:)),
+            workouts: try workouts.map { workout in
+                Self.backupWorkout(
+                    from: workout,
+                    activeDuration: try activeDurationStore.duration(for: workout.id)
+                )
+            },
             movies: movies.map(Self.backupMovie(from:)),
             series: series.map(Self.backupSerie(from:)),
             animes: animes.map(Self.backupAnime(from:)),
@@ -2120,9 +2136,13 @@ enum BackupRecoveryResult: Equatable {
         )
     }
 
-    private static func backupWorkout(from workout: CompletedWorkout) -> BackupWorkout {
+    private static func backupWorkout(
+        from workout: CompletedWorkout,
+        activeDuration: TimeInterval?
+    ) -> BackupWorkout {
         BackupWorkout(
             id: workout.id,
+            activeDurationSeconds: activeDuration,
             date: workout.date,
             startedAt: workout.startedAt,
             finishedAt: workout.finishedAt,

@@ -117,6 +117,7 @@ extension BackupManager {
             let key = "completedWorkout|\(workout.id.uuidString.lowercased())"
             try BackupIdentityRegistry.shared.registerRestored(workout, hadExplicitUUID: bw.id != nil, isSyntheticUUID: provenance.syntheticIdentityKeys.contains(key), isUnclassifiedUUID: provenance.unclassifiedIdentityKeys.contains(key), sourceVersion: sourceVersion, derivationKeyHash: provenance.derivationKeyHashes[key], in: context)
             context.insert(workout)
+            try activeDurationStore.save(bw.activeDurationSeconds, for: workout.id)
 
             for be in bw.exercises {
                 let exercise = CompletedExercise(exerciseName: be.exerciseName, displayOrder: be.displayOrder)

@@ -3,7 +3,7 @@ import Foundation
 @MainActor
 protocol WorkoutActiveDurationStore: AnyObject {
     func duration(for workoutID: UUID) throws -> TimeInterval?
-    func save(_ duration: TimeInterval, for workoutID: UUID) throws
+    func save(_ duration: TimeInterval?, for workoutID: UUID) throws
 }
 
 @MainActor
@@ -27,13 +27,17 @@ final class FileWorkoutActiveDurationStore: WorkoutActiveDurationStore {
         try loadDurations()[workoutID.uuidString]
     }
 
-    func save(_ duration: TimeInterval, for workoutID: UUID) throws {
-        guard duration.isFinite, duration >= 0 else {
+    func save(_ duration: TimeInterval?, for workoutID: UUID) throws {
+        if let duration, (!duration.isFinite || duration < 0) {
             throw WorkoutActiveDurationStoreError.invalidDuration
         }
 
         var durations = try loadDurations()
-        durations[workoutID.uuidString] = duration
+        if let duration {
+            durations[workoutID.uuidString] = duration
+        } else {
+            durations.removeValue(forKey: workoutID.uuidString)
+        }
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true

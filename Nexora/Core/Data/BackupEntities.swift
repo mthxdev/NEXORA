@@ -26,12 +26,34 @@ struct BackupExerciseTemplate: Codable {
 
 struct BackupWorkout: Codable {
     let id: UUID?
+    /// Optional for compatibility with backups created before active-time persistence.
+    let activeDurationSeconds: TimeInterval?
     let date: Date
     let startedAt: Date
     let finishedAt: Date?
     let programName: String
     let workoutName: String
     let exercises: [BackupExercise]
+
+    init(
+        id: UUID?,
+        date: Date,
+        startedAt: Date,
+        finishedAt: Date?,
+        programName: String,
+        workoutName: String,
+        exercises: [BackupExercise],
+        activeDurationSeconds: TimeInterval? = nil
+    ) {
+        self.id = id
+        self.date = date
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+        self.programName = programName
+        self.workoutName = workoutName
+        self.exercises = exercises
+        self.activeDurationSeconds = activeDurationSeconds
+    }
 }
 
 struct BackupExercise: Codable {
