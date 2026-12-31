@@ -11,6 +11,26 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
         )
     }
 
+    private func makeContainer() throws -> ModelContainer {
+        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        return try ModelContainer(
+            for: Program.self,
+            WorkoutTemplate.self,
+            ExerciseTemplate.self,
+            CompletedWorkout.self,
+            CompletedExercise.self,
+            CompletedSet.self,
+            MovieEntry.self,
+            SeriesEntry.self,
+            AnimeEntry.self,
+            GameEntry.self,
+            ProjectEntry.self,
+            LearningEntry.self,
+            FavoriteRecipe.self,
+            configurations: configuration
+        )
+    }
+
     func testIndependentDurationsPersistAcrossStoreInstances() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -63,6 +83,52 @@ final class WorkoutActiveDurationStoreTests: XCTestCase {
 
         XCTAssertThrowsError(try store.save(.nan, for: workoutID))
         XCTAssertEqual(try store.duration(for: workoutID), 30)
+    }
+
+    func testRestoreDurationReplacementClearsStaleUUIDAndRepeatsSafely() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try makeStore(in: directory)
+        let manager = BackupManager(activeDurationStore: store)
+        let source = try makeContainer()
+        let firstID = UUID()
+        let secondID = UUID()
+        let first = CompletedWorkout(programName: "P", workoutName: "W1")
+        first.id = firstID
+        let second = CompletedWorkout(programName: "P", workoutName: "W2")
+        second.id = secondID
+        source.mainContext.insert(first)
+        source.mainContext.insert(second)
+        try source.mainContext.save()
+        try store.save(125, for: firstID)
+
+        let backup = try manager.makeBackup(context: source.mainContext)
+        XCTAssertEqual(backup.workouts.first(where: { $0.id == firstID })?.activeDurationSeconds, 125)
+        XCTAssertNil(backup.workouts.first(where: { $0.id == secondID })?.activeDurationSeconds)
+
+        try store.save(999, for: secondID)
+        let destination = try makeContainer()
+        let fallbackURL = directory.appendingPathComponent("restore-fallback.json")
+        try manager.restore(
+            from: backup,
+            context: destination.mainContext,
+            afterApplying: nil,
+            fallbackURLOverride: fallbackURL,
+            preRestoreSnapshotURLOverride: directory.appendingPathComponent("pre-restore.json")
+        )
+
+        XCTAssertEqual(try store.duration(for: firstID), 125)
+        XCTAssertNil(try store.duration(for: secondID))
+        try manager.restore(
+            from: backup,
+            context: destination.mainContext,
+            afterApplying: nil,
+            fallbackURLOverride: fallbackURL,
+            preRestoreSnapshotURLOverride: directory.appendingPathComponent("pre-restore-again.json")
+        )
+        XCTAssertEqual(try store.duration(for: firstID), 125)
+        XCTAssertNil(try store.duration(for: secondID))
+        XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<CompletedWorkout>()), 2)
     }
 
     func testBackupWorkoutDurationRoundTripsAndLegacyBackupDecodesWithoutDuration() throws {
